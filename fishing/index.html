@@ -2275,12 +2275,35 @@
       <button type="button" class="mini-btn" id="venue-edit-pin"><i class="ti ti-map-pin" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Drop a pin</button>
     </div>
     <div id="venue-edit-results" style="margin-bottom:10px;"></div>
+    <div class="field" id="venue-edit-bank-wrap" style="display:none;">
+      <label>Which way is the water?</label>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="venue-edit-bank-compass"></span>
+        <span class="pc-line muted" id="venue-edit-bank-readout" style="flex:1;">Not set yet.</span>
+      </div>
+      <button type="button" class="mini-btn" id="venue-edit-bank-set" style="margin-top:6px;"><i class="ti ti-compass" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Set direction</button>
+    </div>
     <div class="field">
       <label>Local Knowledge</label>
       <textarea maxlength="2000" id="venue-edit-knowledge" placeholder="Gate codes, best swims, where to park, bailiff habits — anything you'd want to know next time." autocomplete="pk-local-knowledge" style="min-height:80px;" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     </div>
     <button class="primary-btn" id="venue-edit-save">Save changes</button>
     <div class="status" id="venue-edit-status"></div>
+  </div>
+</dialog>
+
+<dialog id="bank-direction-modal" closedby="any" aria-label="Which way is the water">
+  <div class="modal-card" style="position:relative;">
+    <button type="button" id="bank-direction-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
+    <h3 style="margin-top:0;">Which way is the water?</h3>
+    <p class="pc-line muted">Tap the map where the water stretches toward, or point your phone and capture its heading.</p>
+    <div id="bank-direction-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:8px;"></div>
+    <p class="pc-line muted" id="bank-direction-live-readout" style="margin-bottom:8px;">Tap the map, or use your phone's compass.</p>
+    <button type="button" class="mini-btn" id="bank-direction-use-sensor"><i class="ti ti-compass" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Use my phone's compass</button>
+    <button type="button" class="primary-btn" id="bank-direction-capture" style="display:none;margin-top:8px;width:100%;">Set this direction</button>
+    <div class="pc-line muted" style="margin:16px 0 6px;">Or tap a direction:</div>
+    <div id="bank-direction-tap-grid" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;"></div>
+    <div class="status" id="bank-direction-status"></div>
   </div>
 </dialog>
 
@@ -3164,6 +3187,15 @@ const BADGE_DEFS = [
    count: s=> s.nightCatchCount},
   {key:'full_moon',      emoji:'🌕', name:'Full Moon Fish',    desc:'Caught a fish on a full moon',
    count: s=> s.fullMoonCatchCount},
+  // Calendar badges: judged from the catch's own date, not weather or time
+  // of day - a catch's date is trusted even when has_known_time is false,
+  // since that flag is only about the clock time, not which day it was.
+  {key:'new_years_bite', emoji:'🎆', name:"New Year's Bite",   desc:'Caught a fish on New Year’s Day',
+   count: s=> s.newYearsCatchCount},
+  {key:'festive_catch',  emoji:'🎄', name:'Festive Catch',     desc:'Caught a fish on Christmas Day',
+   count: s=> s.christmasCatchCount},
+  {key:'heritage_day_catch', emoji:'🔥', name:'Heritage Day Catch', desc:'Caught a fish on Heritage Day (24 September)',
+   count: s=> s.heritageDayCatchCount},
   {key:'ten_sessions',   emoji:'⏱️', name:'Regular',           desc:'Fished 10 sessions',
    test: s=> s.sessionCount >= 10},
   {key:'three_venues',   emoji:'📍', name:'Explorer',          desc:'Fished 3 different venues',
@@ -3198,7 +3230,8 @@ const BADGE_CABINET_ORDER = [
   'five_species','grand_slam','rare_catch',
   'first_blank','ten_sessions','three_venues',
   'night_owl','competitor',
-  'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon'
+  'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon',
+  'new_years_bite','festive_catch','heritage_day_catch'
 ];
 function cabinetOrderedBadgeDefs(){
   const rank = k=>{ const i = BADGE_CABINET_ORDER.indexOf(k); return i === -1 ? BADGE_CABINET_ORDER.length : i; };
@@ -6096,7 +6129,7 @@ function refreshCompetitionForm(){
     if(!pro) cb.checked = false;
   });
 }
-const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','night_owl','full_moon','grand_slam','rare_catch'];
+const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','night_owl','full_moon','grand_slam','rare_catch','new_years_bite','festive_catch','heritage_day_catch'];
 function isMyFishermanId(id){
   const mine = (session && session.user) ? people.find(p=>p.user_id===session.user.id) : null;
   return !!(mine && id && mine.id === id);
@@ -9253,6 +9286,63 @@ function windDirLabel(deg){
   return dirs[Math.round(deg/45) % 8];
 }
 
+// Great-circle initial bearing from point 1 to point 2, in compass degrees
+// (0 = north, clockwise) - used both for the OSM bank-direction lookup
+// below and to score a live compass reading against the 8 tap directions.
+function bearingBetween(lat1, lng1, lat2, lng2){
+  const toRad = d=> d*Math.PI/180, toDeg = r=> r*180/Math.PI;
+  const phi1 = toRad(lat1), phi2 = toRad(lat2), dLng = toRad(lng2 - lng1);
+  const y = Math.sin(dLng) * Math.cos(phi2);
+  const x = Math.cos(phi1) * Math.sin(phi2) - Math.sin(phi1) * Math.cos(phi2) * Math.cos(dLng);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+// Smallest angle between two compass bearings, always 0-180.
+function bearingDiff(a, b){
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+// Best-effort lookup of the nearest OpenStreetMap water body to a venue's
+// pin, returning the bearing from the pin to that water's centroid - "the
+// direction you're looking across the water" - so the bank-direction field
+// can pre-fill itself without the angler pointing their phone. Same
+// Overpass endpoint used for the golf-course GPS research: free, no key,
+// best-effort only (small farm dams are often missing from OSM, hence the
+// manual compass/tap fallback alongside this). Returns null on no match,
+// a network failure, or if Overpass itself is unreachable/rate-limited.
+async function lookupBankDirectionFromOSM(lat, lng){
+  try{
+    const query = `[out:json][timeout:15];(way["natural"="water"](around:800,${lat},${lng});way["landuse"="reservoir"](around:800,${lat},${lng});relation["natural"="water"](around:800,${lat},${lng}););out geom;`;
+    const res = await fetch('https://overpass-api.de/api/interpreter', {method:'POST', body: 'data=' + encodeURIComponent(query)});
+    if(!res.ok) return null;
+    const data = await res.json();
+    const elements = (data.elements || []).filter(el=> Array.isArray(el.geometry) && el.geometry.length);
+    if(!elements.length) return null;
+    let best = null, bestDist = Infinity;
+    elements.forEach(el=>{
+      const pts = el.geometry;
+      const cLat = pts.reduce((s,p)=> s + p.lat, 0) / pts.length;
+      const cLng = pts.reduce((s,p)=> s + p.lon, 0) / pts.length;
+      const dist = Math.hypot(cLat - lat, cLng - lng);
+      if(dist < bestDist){ bestDist = dist; best = {lat: cLat, lng: cLng}; }
+    });
+    if(!best) return null;
+    return Math.round(bearingBetween(lat, lng, best.lat, best.lng));
+  }catch(e){ console.error('lookupBankDirectionFromOSM failed', e); return null; }
+}
+
+// Wind "from" direction close to the bank-facing bearing means it's coming
+// straight across the water at this bank (pushes food onto it, generally
+// good); close to the opposite bearing means it's blowing off the bank
+// (food pushed away); anything else is a crosswind running along the bank.
+function windOntoBankVerdict(windDir, bankDirection){
+  if(windDir == null || bankDirection == null) return null;
+  const diff = bearingDiff(windDir, bankDirection);
+  if(diff <= 45) return {tone: 'good', text: 'It pushes food onto this bank.'};
+  if(diff >= 135) return {tone: 'bad', text: 'It blows off this bank, away from you.'};
+  return {tone: 'neutral', text: 'It runs along this bank, not straight on or off.'};
+}
+
 // WHO's own global solar UV index bands - a bare number ("UV 8") means
 // nothing to most people without looking it up, same reason pressure is
 // shown as "rising/falling" and not just a raw hPa figure.
@@ -9641,20 +9731,22 @@ async function renderSessionWeather(){
     let coords = null;
     // Prefer the session's actual venue coordinates over a fresh GPS read —
     // more consistent, and doesn't need another permission prompt
+    let bankDirection = null;
     if(activeSession.venue_id){
       try{
         const venues = await loadMyVenues();
         const v = venues.find(x=>x.id===activeSession.venue_id);
         if(v && v.latitude != null && v.longitude != null) coords = {lat:v.latitude, lng:v.longitude};
+        if(v && v.bank_direction != null) bankDirection = v.bank_direction;
       }catch(e){ console.error(e); }
     }
     if(!coords) coords = await capturePosition();
     const [weather, rawSunMoon] = coords ? await Promise.all([fetchWeather(coords.lat, coords.lng), fetchSunMoon(coords.lat, coords.lng)]) : [null, null];
     const sunMoon = combineSunMoon(weather, rawSunMoon);
-    weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, fetchedAt: Date.now()};
+    weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, bankDirection, fetchedAt: Date.now()};
   }
 
-  const {weather, moon} = weatherCache;
+  const {weather, moon, bankDirection} = weatherCache;
   if(!weather && !moon){ el.style.display = 'none'; return; }
 
   const parts = [];
@@ -9667,6 +9759,12 @@ async function renderSessionWeather(){
   }
   if(moon) parts.push(`${moon.emoji} ${moon.label}`);
 
+  // "Wind on the bank" - only shows once the venue has a bank direction
+  // saved (see openVenueEdit/openBankDirectionPicker), comparing it against
+  // this same live wind reading rather than fetching anything extra.
+  const bankVerdict = weather && weather.windDir != null ? windOntoBankVerdict(weather.windDir, bankDirection) : null;
+  const bankToneColor = bankVerdict ? (bankVerdict.tone === 'good' ? '#1a7f37' : (bankVerdict.tone === 'bad' ? 'var(--muted)' : 'var(--ink)')) : null;
+
   el.style.cursor = weatherCache.coords ? 'pointer' : 'default';
   el.style.display = 'block';
   el.innerHTML = (weather && weather.stormRisk ? stormWarningHtml(weather.hailRisk, weatherStormWhen(weather)) : '') +
@@ -9677,7 +9775,8 @@ async function renderSessionWeather(){
     `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
       <span>${escapeHtml(parts.join(' · '))}</span>
       ${weatherCache.coords ? `<span style="opacity:.7;flex-shrink:0;">Forecast ›</span>` : ''}
-    </div>`;
+    </div>` +
+    (bankVerdict ? `<div style="margin-top:4px;color:${bankToneColor};">🏖️ ${escapeHtml(bankVerdict.text)}</div>` : '');
   el.onclick = weatherCache.coords ? openForecast : null;
 }
 
@@ -12490,6 +12589,9 @@ async function computeBadgeStats(fishermanId){
       return new Date(c.time).getHours() < 6;
     }).length,
     fullMoonCatchCount: caught.filter(c=> c.moonPhase === 'Full Moon').length,
+    newYearsCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 0 && d.getDate() === 1; }).length,
+    christmasCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 11 && d.getDate() === 25; }).length,
+    heritageDayCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 8 && d.getDate() === 24; }).length,
     // "Fished 3 venues", not "caught at 3 venues" - a blank session still
     // counts, so this reads from every logged entry, not just the catches.
     // Competitor stays caught-only on purpose: taking part only counts once
@@ -12585,6 +12687,10 @@ async function computeBadgeEvents(fishermanId){
     if((c.weight||0) >= 10) add('ten_kg', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(c.hasKnownTime !== false && new Date(c.time).getHours() < 6) add('night_owl', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(c.moonPhase === 'Full Moon') add('full_moon', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    const cDate = new Date(c.time);
+    if(cDate.getMonth() === 0 && cDate.getDate() === 1) add('new_years_bite', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(cDate.getMonth() === 11 && cDate.getDate() === 25) add('festive_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(cDate.getMonth() === 8 && cDate.getDate() === 24) add('heritage_day_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(RARE_SPECIES.includes(c.type)) add('rare_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     const wf = weatherBadgeFlags(c.weather);
     const weatherEvents = {windmaster:wf.wind, pressure_shift:wf.pressureShift, rainmaker:wf.rain, heatwave:wf.heat, frosty:wf.frost, stormchaser:wf.storm};
@@ -14302,6 +14408,152 @@ document.getElementById('pin-drop-confirm').addEventListener('click', ()=>{
   document.getElementById('pin-drop-modal').close();
 });
 
+// ---------- Bank-direction picker (map + phone compass + 8-point tap fallback) ----------
+// Shows the venue's actual pin on the same Leaflet map used by "Drop a
+// pin", with a rotating arrow over it - tapping elsewhere on the map, or
+// pointing your phone and capturing its heading, both just rotate that
+// same arrow. Nothing is saved until "Set this direction" is tapped.
+let bankDirectionOnConfirm = null;
+let bankDirectionOrientationHandler = null;
+let bankDirectionReadings = []; // rolling ~1s buffer, smooths a jittery magnetometer
+let bankDirectionPendingDeg = null;
+let bankDirectionUiThrottle = 0;
+let bankDirectionMap = null, bankDirectionMarker = null, bankDirectionPinCoords = null;
+
+function bankDirectionArrowIcon(deg){
+  const rot = deg == null ? 0 : Math.round(deg);
+  return L.divIcon({
+    className: '', iconSize: [34,34], iconAnchor: [17,17],
+    html: `<div style="width:34px;height:34px;transform:rotate(${rot}deg);transform-origin:50% 50%;">
+      <svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L24 26 L17 20 L10 26 Z" fill="var(--rust)" stroke="#fff" stroke-width="1.5"/></svg>
+    </div>`
+  });
+}
+
+function setBankDirectionPending(deg){
+  bankDirectionPendingDeg = deg;
+  if(bankDirectionMarker) bankDirectionMarker.setIcon(bankDirectionArrowIcon(deg));
+  document.getElementById('bank-direction-live-readout').textContent =
+    `Facing ${windDirLabel(deg)} (${deg}°) — tap "Set this direction" to confirm.`;
+  document.getElementById('bank-direction-capture').style.display = 'block';
+}
+
+// coords: the venue's own pin, {lat,lng} - required, since every bearing
+// here (map taps, the starting arrow) is measured from that point.
+// startDeg: the direction already saved for this venue, if any, so
+// reopening the picker shows where it currently points instead of blank.
+async function openBankDirectionPicker(coords, startDeg, onConfirm){
+  bankDirectionOnConfirm = onConfirm;
+  bankDirectionPinCoords = coords;
+  bankDirectionReadings = [];
+  bankDirectionPendingDeg = startDeg != null ? startDeg : null;
+  document.getElementById('bank-direction-live-readout').textContent = startDeg != null
+    ? `Facing ${windDirLabel(startDeg)} (${startDeg}°) — tap the map or your phone's compass to change it.`
+    : "Tap the map, or use your phone's compass.";
+  document.getElementById('bank-direction-capture').style.display = bankDirectionPendingDeg != null ? 'block' : 'none';
+  document.getElementById('bank-direction-status').textContent = '';
+
+  const grid = document.getElementById('bank-direction-tap-grid');
+  const dirs = [['N',0],['NE',45],['E',90],['SE',135],['S',180],['SW',225],['W',270],['NW',315]];
+  grid.innerHTML = dirs.map(([label,deg])=>
+    `<button type="button" class="mini-btn" data-deg="${deg}">${label}</button>`).join('');
+  grid.querySelectorAll('[data-deg]').forEach(btn=>{
+    btn.addEventListener('click', ()=> setBankDirectionPending(Number(btn.dataset.deg)));
+  });
+
+  document.getElementById('bank-direction-modal').showModal();
+
+  try{ await ensureLeaflet(); }catch(e){
+    console.error(e);
+    document.getElementById('bank-direction-status').textContent = 'The map could not load — tap a direction below instead.';
+    return;
+  }
+  if(!coords) return; // field is hidden without a pin, but be defensive
+  if(bankDirectionMap){ bankDirectionMap.remove(); bankDirectionMap = null; bankDirectionMarker = null; }
+  bankDirectionMap = L.map('bank-direction-map').setView([coords.lat, coords.lng], 16);
+  addMapLayers(bankDirectionMap);
+  L.marker([coords.lat, coords.lng], {interactive: false}).addTo(bankDirectionMap); // the venue's own pin, fixed
+  bankDirectionMarker = L.marker([coords.lat, coords.lng], {icon: bankDirectionArrowIcon(bankDirectionPendingDeg), interactive: false}).addTo(bankDirectionMap);
+  bankDirectionMap.on('click', (e)=> setBankDirectionPending(Math.round(bearingBetween(coords.lat, coords.lng, e.latlng.lat, e.latlng.lng))));
+  setTimeout(()=>{ if(bankDirectionMap) bankDirectionMap.invalidateSize(); }, 150);
+}
+
+// Circular mean, since a plain average breaks at the 0/360 wrap (readings
+// of 350 and 10 should average to 0, not 180).
+function averageBearing(degrees){
+  let x = 0, y = 0;
+  degrees.forEach(d=>{ const rad = d * Math.PI / 180; x += Math.cos(rad); y += Math.sin(rad); });
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+function handleBankDirectionOrientation(e){
+  // iOS Safari exposes webkitCompassHeading, already a true-north heading.
+  // Android/Chrome's 'deviceorientationabsolute' gives alpha relative to
+  // true/magnetic north, which runs counter-clockwise, hence the 360-alpha.
+  let deg = null;
+  if(e.webkitCompassHeading != null) deg = e.webkitCompassHeading;
+  else if(e.alpha != null) deg = (360 - e.alpha) % 360;
+  if(deg == null) return;
+  const now = Date.now();
+  bankDirectionReadings.push({deg, t: now});
+  bankDirectionReadings = bankDirectionReadings.filter(r=> now - r.t < 1000);
+  if(now - bankDirectionUiThrottle < 100) return; // ~10fps is plenty for a readout
+  bankDirectionUiThrottle = now;
+  setBankDirectionPending(Math.round(averageBearing(bankDirectionReadings.map(r=>r.deg))));
+}
+
+function stopBankDirectionSensor(){
+  if(!bankDirectionOrientationHandler) return;
+  window.removeEventListener('deviceorientationabsolute', bankDirectionOrientationHandler);
+  window.removeEventListener('deviceorientation', bankDirectionOrientationHandler);
+  bankDirectionOrientationHandler = null;
+}
+// Covers every way the dialog can close (Set, the × button, Esc, or
+// tapping the backdrop) with one listener, so the sensor is never left
+// running in the background draining battery, and the map doesn't pile up
+// zombie Leaflet instances across repeated opens.
+document.getElementById('bank-direction-modal').addEventListener('close', ()=>{
+  stopBankDirectionSensor();
+  if(bankDirectionMap){ bankDirectionMap.remove(); bankDirectionMap = null; bankDirectionMarker = null; }
+});
+
+document.getElementById('bank-direction-use-sensor').addEventListener('click', async ()=>{
+  const status = document.getElementById('bank-direction-status');
+  if(typeof DeviceOrientationEvent === 'undefined'){
+    status.textContent = 'Your device/browser has no compass sensor — tap the map or a direction below instead.';
+    return;
+  }
+  if(typeof DeviceOrientationEvent.requestPermission === 'function'){
+    try{
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if(perm !== 'granted'){
+        status.textContent = 'Compass access was not allowed — tap the map or a direction below instead.';
+        return;
+      }
+    }catch(e){
+      console.error(e);
+      status.textContent = 'Could not ask for compass access — tap the map or a direction below instead.';
+      return;
+    }
+  }
+  status.textContent = '';
+  bankDirectionOrientationHandler = handleBankDirectionOrientation;
+  window.addEventListener('deviceorientationabsolute', bankDirectionOrientationHandler);
+  window.addEventListener('deviceorientation', bankDirectionOrientationHandler);
+  document.getElementById('bank-direction-live-readout').textContent = 'Point the top of your phone across the water...';
+});
+
+document.getElementById('bank-direction-capture').addEventListener('click', ()=>{
+  if(bankDirectionPendingDeg == null) return;
+  const deg = bankDirectionPendingDeg;
+  document.getElementById('bank-direction-modal').close();
+  if(bankDirectionOnConfirm) bankDirectionOnConfirm(deg);
+});
+
+document.getElementById('bank-direction-x').addEventListener('click', ()=>{
+  document.getElementById('bank-direction-modal').close();
+});
+
 // ---------- Editing a session's venue ----------
 let editingSession = null;
 let editingSessionCoords = null;
@@ -14312,6 +14564,8 @@ let sessionCompleteData = null; // {session, entries, durationMs, bestCatch, isP
 // behind it, so there was previously no way to correct its name or pin.
 let editingVenue = null;
 let editingVenueCoords = null;
+let editingVenueBankDirection = null;
+let editingVenueBankSource = null; // 'osm' | 'manual' | null
 
 async function openVenueEdit(venueId){
   const venues = await loadMyVenues();
@@ -14319,12 +14573,15 @@ async function openVenueEdit(venueId){
   if(!v) return;
   editingVenue = v;
   editingVenueCoords = (v.latitude != null) ? {lat: v.latitude, lng: v.longitude} : null;
+  editingVenueBankDirection = v.bank_direction ?? null;
+  editingVenueBankSource = v.bank_direction_source || null;
 
   document.getElementById('venue-edit-name').value = v.name || '';
   document.getElementById('venue-edit-knowledge').value = v.local_knowledge || '';
   document.getElementById('venue-edit-results').innerHTML = '';
   document.getElementById('venue-edit-status').textContent = '';
   updateVenueEditCoordsLabel();
+  updateVenueEditBankUi();
   document.getElementById('venue-edit-modal').showModal();
 }
 
@@ -14335,10 +14592,43 @@ function updateVenueEditCoordsLabel(){
     : 'No map location set yet.';
 }
 
+function updateVenueEditBankUi(){
+  const wrap = document.getElementById('venue-edit-bank-wrap');
+  if(!wrap) return;
+  wrap.style.display = editingVenueCoords ? 'block' : 'none';
+  document.getElementById('venue-edit-bank-compass').innerHTML = bankDirectionCompassSvg(editingVenueBankDirection);
+  const readout = document.getElementById('venue-edit-bank-readout');
+  if(editingVenueBankDirection == null){
+    readout.textContent = 'Not set yet.';
+  }else{
+    const src = editingVenueBankSource === 'osm' ? ' (found from map data — check it)' : ' (set by you)';
+    readout.textContent = `Facing ${windDirLabel(editingVenueBankDirection)}${src}`;
+  }
+}
+
+// Tries an OSM lookup whenever the venue gets a new pin, but only pre-fills
+// it - never overwrites a direction the angler already confirmed by phone
+// or by tapping, since that's a deliberate correction OSM shouldn't clobber.
+async function maybeAutoSuggestBankDirection(){
+  if(!editingVenueCoords || editingVenueBankSource === 'manual') return;
+  const readout = document.getElementById('venue-edit-bank-readout');
+  if(readout) readout.textContent = 'Looking up the shoreline...';
+  const deg = await lookupBankDirectionFromOSM(editingVenueCoords.lat, editingVenueCoords.lng);
+  // The coords or the modal itself may have moved on while this was in flight
+  if(!editingVenueCoords || editingVenueBankSource === 'manual') return;
+  if(deg != null){
+    editingVenueBankDirection = deg;
+    editingVenueBankSource = 'osm';
+  }
+  updateVenueEditBankUi();
+}
+
 document.getElementById('venue-edit-pin').addEventListener('click', ()=>{
   openPinDrop(editingVenueCoords, (coords)=>{
     editingVenueCoords = coords;
     updateVenueEditCoordsLabel();
+    updateVenueEditBankUi();
+    maybeAutoSuggestBankDirection();
   });
 });
 
@@ -14362,8 +14652,19 @@ document.getElementById('venue-edit-lookup').addEventListener('click', async ()=
       document.getElementById('venue-edit-name').value = p.name;
       editingVenueCoords = {lat: p.lat, lng: p.lng};
       updateVenueEditCoordsLabel();
+      updateVenueEditBankUi();
+      maybeAutoSuggestBankDirection();
       results.innerHTML = '';
     });
+  });
+});
+
+document.getElementById('venue-edit-bank-set').addEventListener('click', ()=>{
+  if(!editingVenueCoords) return; // button is hidden without a pin, but be defensive
+  openBankDirectionPicker(editingVenueCoords, editingVenueBankDirection, (deg)=>{
+    editingVenueBankDirection = deg;
+    editingVenueBankSource = 'manual';
+    updateVenueEditBankUi();
   });
 });
 
@@ -14378,7 +14679,9 @@ document.getElementById('venue-edit-save').addEventListener('click', async ()=>{
       name: newName,
       local_knowledge: document.getElementById('venue-edit-knowledge').value || null,
       latitude: editingVenueCoords ? editingVenueCoords.lat : null,
-      longitude: editingVenueCoords ? editingVenueCoords.lng : null
+      longitude: editingVenueCoords ? editingVenueCoords.lng : null,
+      bank_direction: editingVenueCoords ? editingVenueBankDirection : null,
+      bank_direction_source: editingVenueCoords ? editingVenueBankSource : null
     });
     // Sessions store the venue name directly too, so keep them in step
     await sbPatch('sessions', 'venue_id=eq.'+editingVenue.id, {venue_name: newName});
@@ -17361,6 +17664,21 @@ function windCompassSvg(deg){
     <circle cx="23" cy="23" r="21" fill="none" stroke="var(--line)" stroke-width="2"/>
     <text x="23" y="10" text-anchor="middle" font-size="8" font-weight="700" fill="var(--muted)">N</text>
     <g transform="rotate(${Math.round((deg + 180) % 360)} 23 23)"><path d="M23 12 L28 31 L23 27 L18 31 Z" fill="var(--rust)"/></g>
+  </svg>`;
+}
+// Same look as windCompassSvg, but in ink rather than rust and pointing
+// straight at deg (not deg+180) - this isn't "wind blowing toward", it's a
+// fixed "this is the way you face" setting, so it reads visually as a
+// saved setting next to the wind arrow's live reading.
+function bankDirectionCompassSvg(deg){
+  if(deg == null) return `<svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true">
+    <circle cx="23" cy="23" r="21" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="3 3"/>
+    <text x="23" y="10" text-anchor="middle" font-size="8" font-weight="700" fill="var(--muted)">N</text>
+  </svg>`;
+  return `<svg width="46" height="46" viewBox="0 0 46 46" aria-hidden="true">
+    <circle cx="23" cy="23" r="21" fill="none" stroke="var(--line)" stroke-width="2"/>
+    <text x="23" y="10" text-anchor="middle" font-size="8" font-weight="700" fill="var(--muted)">N</text>
+    <g transform="rotate(${Math.round(deg)} 23 23)"><path d="M23 12 L28 31 L23 27 L18 31 Z" fill="var(--ink)"/></g>
   </svg>`;
 }
 // Pressure line for the next 12 hours, starting now
