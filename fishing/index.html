@@ -9176,7 +9176,7 @@ async function fetchForecast(lat, lng){
       // weather app. The rising/falling trend is identical either way, only
       // the absolute number changes.
       + `&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m,cloud_cover,pressure_msl,precipitation_probability,weather_code,cape,uv_index`
-      + `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,uv_index_max`
+      + `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max,wind_gusts_10m_max,wind_direction_10m_dominant,uv_index_max`
       + `&forecast_days=7&timezone=auto`;
     const res = await fetch(url);
     if(!res.ok) return null;
@@ -10750,14 +10750,21 @@ async function renderPlanForecastHtml(venue, plan){
     const max = data.daily.temperature_2m_max?.[i], min = data.daily.temperature_2m_min?.[i];
     const rain = data.daily.precipitation_probability_max?.[i], wind = data.daily.wind_speed_10m_max?.[i];
     const gust = data.daily.wind_gusts_10m_max?.[i], uv = data.daily.uv_index_max?.[i];
+    const windDir = data.daily.wind_direction_10m_dominant?.[i];
     const dayLabel = dayIdxs.length > 1
       ? '<b>' + escapeHtml(new Date(times[i] + 'T12:00').toLocaleDateString(dateLocale(), {weekday:'short', day:'numeric', month:'short'})) + ':</b> '
       : '';
+    // "Dominant" daily direction, not a live reading - good enough for a
+    // multi-day outlook, same verdict wording as the session weather bar
+    // (windOntoBankVerdict), so it reads the same way once you're actually there.
+    const bankVerdict = windDir != null ? windOntoBankVerdict(windDir, venue.bank_direction) : null;
+    const bankToneColor = bankVerdict ? (bankVerdict.tone === 'good' ? '#1a7f37' : (bankVerdict.tone === 'bad' ? 'var(--muted)' : 'var(--ink)')) : null;
     return '<div class="pc-line" style="padding:2px 0;">' + dayLabel
       + (max != null ? fmtTemp(max) + ' / ' + fmtTemp(min) : '—')
       + (wind != null ? ', wind up to ' + fmtWind(wind) + (gust != null ? ' (gusts ' + fmtWind(gust) + ')' : '') : '')
       + (rain != null ? ', ' + Math.round(rain) + '% rain chance' : '')
-      + (uv != null ? ', ' + uvLabel(uv) : '') + '</div>';
+      + (uv != null ? ', ' + uvLabel(uv) : '') + '</div>'
+      + (bankVerdict ? '<div class="pc-line" style="padding:0 0 2px;color:' + bankToneColor + ';">🏖️ ' + escapeHtml(bankVerdict.text) + '</div>' : '');
   }).join('');
   // A trip longer than the 7-day forecast window still shows what it can
   const beyondWindow = endStr > times[times.length - 1];
