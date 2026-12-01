@@ -6148,6 +6148,14 @@ const FREE_LIMITS = {
   trip_plans: {max:1, table:'trip_plans', col:'owner_user_id', label:'planned trip'}
 };
 const TRIAL_CATCHES_NEEDED = 10;
+// December promo: same cutoff/terms as the start_my_trial()/is_pro_uid()
+// Supabase functions, kept in sync by hand purely for display text - the
+// real gating already happens server-side regardless of what this shows.
+const TRIAL_PROMO_CUTOFF = new Date('2026-12-16T00:00:00+02:00');
+const TRIAL_CATCHES_NEEDED_PROMO = 5;
+const TRIAL_DAYS_PROMO = 30;
+function trialPromoActiveNow(){ return new Date() < TRIAL_PROMO_CUTOFF; }
+function trialWasPromo(startedAt){ return new Date(startedAt) < TRIAL_PROMO_CUTOFF; }
 // True when this angler may add one more of that kind; otherwise shows the upgrade screen.
 // For tackle, pass the category: each category has its own cap.
 async function checkLimit(kind, category){
@@ -6199,12 +6207,24 @@ async function openUpgrade(reason){
   const mine = (session && session.user) ? people.find(p=>p.user_id===session.user.id) : null;
   if(mine && myPlan){
     if(myPlan.trial_started_at){
-      area.innerHTML = '<div class="pc-line muted">Your free 7-day trial has been used.</div>';
+      const usedDays = trialWasPromo(myPlan.trial_started_at) ? TRIAL_DAYS_PROMO : TRIAL_DAYS;
+      area.innerHTML = '<div class="pc-line muted">Your free ' + usedDays + '-day trial has been used.</div>';
     }else{
+      // December promo: 5 logged sessions (catches or blanks - real use, not
+      // luck) unlocks a 30-day trial instead of the standard 10-catch/7-day
+      // one. Same split as start_my_trial() server-side, which is what
+      // actually enforces this - this only decides what to show/ask for.
+      const isPromo = trialPromoActiveNow();
+      const needed = isPromo ? TRIAL_CATCHES_NEEDED_PROMO : TRIAL_CATCHES_NEEDED;
+      const days = isPromo ? TRIAL_DAYS_PROMO : TRIAL_DAYS;
       let n = 0;
-      try{ n = (await sbGet('catches?fisherman_id=eq.' + encodeURIComponent(mine.id) + '&caught=eq.true&select=id&limit=' + TRIAL_CATCHES_NEEDED)).length; }catch(e){}
-      if(n >= TRIAL_CATCHES_NEEDED){
-        area.innerHTML = '<button class="primary-btn" id="upgrade-trial-btn">Start my free 7-day trial</button><div class="pc-line muted" style="margin-top:6px;">One time only. Everything in Pro unlocks for 7 days.</div>';
+      try{
+        const filter = isPromo ? '' : '&caught=eq.true';
+        n = (await sbGet('catches?fisherman_id=eq.' + encodeURIComponent(mine.id) + filter + '&select=id&limit=' + needed)).length;
+      }catch(e){}
+      if(n >= needed){
+        area.innerHTML = '<button class="primary-btn" id="upgrade-trial-btn">Start my free ' + days + '-day trial</button><div class="pc-line muted" style="margin-top:6px;">One time only. Everything in Pro unlocks for ' + days + ' days.</div>'
+          + (isPromo ? '<div class="pc-line muted" style="margin-top:4px;">🎄 December special, unlocked early.</div>' : '');
         document.getElementById('upgrade-trial-btn').addEventListener('click', async (ev)=>{
           ev.target.disabled = true;
           try{
@@ -6212,15 +6232,16 @@ async function openUpgrade(reason){
             await loadMyPlan();
             dlg.close();
             renderAll();
-            alert('Your 7-day Pro trial has started.');
+            alert('Your ' + days + '-day Pro trial has started.');
           }catch(e){
             ev.target.disabled = false;
             alert('Could not start the trial: ' + (e.message || 'unknown error'));
           }
         });
       }else{
-        const left = TRIAL_CATCHES_NEEDED - n;
-        area.innerHTML = '<div class="pc-line muted">Log ' + left + ' more caught fish to unlock a free 7-day Pro trial.</div>';
+        const left = needed - n;
+        area.innerHTML = '<div class="pc-line muted">Log ' + left + (isPromo ? ' more catch or blank' : ' more caught fish')
+          + ' to unlock a free ' + days + '-day Pro trial' + (isPromo ? ' — December special, ends the 15th' : '') + '.</div>';
       }
     }
   }
@@ -6290,7 +6311,8 @@ async function cancelPayfastSubscription(){
 const TRIAL_DAYS = 7;
 function trialEnd(p){
   if(!p || !p.trial_started_at) return null;
-  return new Date(new Date(p.trial_started_at).getTime() + TRIAL_DAYS*86400000);
+  const days = trialWasPromo(p.trial_started_at) ? TRIAL_DAYS_PROMO : TRIAL_DAYS;
+  return new Date(new Date(p.trial_started_at).getTime() + days*86400000);
 }
 function renderAccountPlanLine(){
   const el = document.getElementById('account-plan-line');
