@@ -2414,7 +2414,7 @@
 <dialog id="lost-confirm-modal" closedby="any" aria-label="Log a lost fish?">
   <div class="modal-card">
     <h3 style="margin-top:0;">Log this as a lost fish?</h3>
-    <p class="pc-line muted">Doesn't touch the clock or your rig — just saves the rod, time and conditions, so a session where fish were on but didn't land doesn't read as nothing happening at all.</p>
+    <p class="pc-line muted">Logs it the same way a blank does — clock back to zero, bait cleared, rig kept — but tagged as a lost fish rather than nothing happening at all, with the time and conditions saved too.</p>
     <p class="pc-line muted" style="margin-top:10px;">What happened, if you don't mind saying:</p>
     <div id="lost-reason-options" style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0 4px;"></div>
     <div class="row2" style="margin-top:14px;">
@@ -2638,7 +2638,7 @@
     </div>
     <div class="profile-catch">
       <div class="pc-head">Lost one</div>
-      <div class="pc-line muted">Fight's over and it got away? Tap Lost one once you've got a free moment — it's deliberately not meant for mid-fight. Pick what happened or skip straight to "Yes, log it"; it doesn't touch the clock or your rig. This is what lets a session where fish were on but didn't land read as different from one where nothing happened at all.</div>
+      <div class="pc-line muted">Fight's over and it got away? Tap Lost one once you've got a free moment — it's deliberately not meant for mid-fight. Pick what happened or skip straight to "Yes, log it". It logs and resets the rod exactly like a blank does (clock to zero, bait cleared, rig kept), just tagged as a lost fish — so a session where fish were on but didn't land shows up differently from one where nothing happened at all.</div>
     </div>
     <div class="profile-catch">
       <div class="pc-head">Logging a catch</div>
@@ -4776,7 +4776,7 @@ async function removePendingCatch(id){
 function buildCatchPayload(personId, entry){
   const payload = {
     id: entry.id, fisherman_id: personId, rod: entry.rod, hook: entry.hook,
-    caught: entry.caught, fish_type: entry.type, weight: entry.weight,
+    caught: entry.caught, is_lost: !!entry.isLost, fish_type: entry.type, weight: entry.weight,
     time: new Date(entry.time).toISOString(), timer_elapsed_ms: entry.timerElapsed,
     bom: entry.bom,
     feed_contents: packFeedContents(entry),
@@ -4803,6 +4803,7 @@ function buildCatchPayload(personId, entry){
   if(entry.weather && entry.weather.precipitation != null) payload.weather_precipitation = entry.weather.precipitation;
   if(entry.weather && entry.weather.pressureChange != null) payload.weather_pressure_change = entry.weather.pressureChange;
   if(entry.netWeight > 0) payload.net_weight = entry.netWeight;
+  if(entry.lostReason) payload.lost_reason = entry.lostReason;
   for(let i=1; i<=MAX_HOOKS; i++){ payload['hook'+i+'_note'] = entry['hook'+i] || ''; }
   return payload;
 }
@@ -8433,7 +8434,8 @@ function normalizeRodsCount(val){
 // in sync with this mapping instead of drifting from a copy of it.
 function mapCatchRow(c){
   const entry = {
-    id:c.id, caught:c.caught, rod:c.rod, hook:c.hook||'', type:c.fish_type||'', weight:c.weight||0,
+    id:c.id, caught:c.caught, isLost: !!c.is_lost, lostReason: c.lost_reason || null,
+    rod:c.rod, hook:c.hook||'', type:c.fish_type||'', weight:c.weight||0,
     time: new Date(c.time).getTime(), timerElapsed:c.timer_elapsed_ms||0,
     bom:c.bom||'',
     rig: c.rig || '',
@@ -8842,15 +8844,16 @@ document.getElementById('recast-confirm-cancel').addEventListener('click', ()=>{
 });
 
 // ---------- Lost one confirmation ----------
-// Same shape as Recast above, but the point here is the opposite: Recast
-// deliberately stays unlogged, Lost one exists purely to log something -
-// a fish was on, it didn't land, and that's a different thing from a blank
-// where nothing ever happened. No blank-nudge needed either: this never
-// touches the catch toggle, so there's no honest-option-to-nudge-towards.
-// None of these are a discretionary choice, same reasoning as Recast's set -
-// a vague "just lost it" catch-all was left out on purpose, since it would
-// become everyone's lazy default and flatten the data; skipping the reason
-// entirely (tap "Yes, log it" with nothing picked) already covers that.
+// A lost fish is logged as a real catch row (caught:false, isLost:true) -
+// the same log that already holds blanks and catches - rather than a side
+// table nothing else reads. It resets the rod exactly like a blank does
+// (clock to zero, bait and note cleared, rig kept) - the fight's over, this
+// cast is done, same as any other cast that ends without a fish in hand.
+// None of the reasons below are a discretionary choice, same reasoning as
+// Recast's set - a vague "just lost it" catch-all was left out on purpose,
+// since it would become everyone's lazy default and flatten the data;
+// skipping the reason entirely (tap "Yes, log it" with nothing picked)
+// already covers that.
 const LOST_REASONS = ['Hook pulled', 'Spat the hook', 'Line broke', 'Came off at the net', 'Cut off on a snag'];
 let lostConfirmRod = null;
 
@@ -8869,26 +8872,61 @@ function openLostConfirm(rod){
 async function performLost(rod, reason){
   document.getElementById('lost-confirm-modal').close();
   if(!currentPerson || !rod) return;
-  // Unlike Recast, nothing about the rod's own state changes - the clock,
-  // rig and hooks are left exactly as they are.
-  try{
-    const myId = getMyFishermanId();
-    if(myId){
-      const w = (activeSession && weatherCache.sessionId === activeSession.id) ? weatherCache.weather : null;
-      const m = (activeSession && weatherCache.sessionId === activeSession.id) ? weatherCache.moon : moonPhase();
-      await sbPost('lost_fish', {
-        id: uid(), fisherman_id: myId, rod, reason: reason || null,
-        session_id: activeSession ? activeSession.id : null,
-        venue_id: activeSession ? activeSession.venue_id : null,
-        weather_temp: w ? w.temp : null,
-        weather_wind_speed: w ? w.windSpeed : null,
-        weather_wind_dir: w ? w.windDir : null,
-        weather_cloud_cover: w ? w.cloudCover : null,
-        weather_pressure: w ? w.pressure : null,
-        moon_phase: m ? m.label : null
-      });
+  const notes = currentPerson.notes[rod];
+  const idEl = document.querySelector('.rod-field[data-rod="'+rod+'"][data-key="identifier"]');
+  const entry = {
+    id: uid(), caught: false, isLost: true, lostReason: reason || null,
+    rod, hook: '', type: '', weight: 0, scaleWeight: 0,
+    time: Date.now(), timerElapsed: elapsedMs(currentPerson.timers[rod]),
+    bom: notes.bom || '', rig: getRodFieldValue(rod, 'rig'), rigId: notes.rigId || null,
+    rodIdentifier: idEl ? idEl.value : '',
+    castDistance: notes.castDistance ? parseFloat(notes.castDistance) : null,
+    rodNote: notes.rodNote || '', netWeight: 0, photos: [], photoLabels: []
+  };
+  for(let n=1; n<=MAX_HOOKS; n++){ entry['hook'+n] = notes['hook'+n] || ''; }
+  FEED_CONTENT_KEYS.forEach(k=>{ entry[k] = notes[k] || ''; });
+
+  // Same weather/moon/session attach a blank already gets, worth the detail
+  // here since this is exactly the data a future blank-rate metric needs
+  if(activeSession){
+    entry.sessionId = activeSession.id;
+    entry.competitionId = activeSession.competition_id || null;
+    if(activeSession.venue_id) entry.venueId = activeSession.venue_id;
+    await refreshStaleWeather();
+    if(weatherCache.sessionId === activeSession.id){
+      entry.weather = weatherCache.weather;
+      entry.moonPhase = weatherCache.moon ? weatherCache.moon.label : null;
     }
-  }catch(e){ console.error('lost fish logging failed', e); }
+  }
+  if(!entry.moonPhase) entry.moonPhase = moonPhase().label;
+
+  currentPerson.catches.push(entry);
+
+  // Same reset a blank gets: rig, identifier, colour and hook count stay on
+  // the rod, bait and the rod note clear, and the clock goes back to zero
+  // ready for the next cast.
+  const clearedNotes = {
+    bom:'', rig: notes.rig || '', rigId: notes.rigId, identifier: notes.identifier,
+    dotColor: notes.dotColor, hookCount: notes.hookCount,
+    rodItemId: notes.rodItemId, reelItemId: notes.reelItemId,
+    castDistance: '', rodNote: ''
+  };
+  for(let n=1; n<=MAX_HOOKS; n++){ clearedNotes['hook'+n] = ''; }
+  currentPerson.notes[rod] = clearedNotes;
+  currentPerson.timers[rod] = {running:false, startTs:null, accumulatedMs:0};
+
+  renderCatchList(rod);
+  renderNotes();
+  renderTimers();
+  await saveRodState(currentPersonId, rod);
+
+  await insertCatch(currentPersonId, entry);
+  pkTrack('catch_entry_saved', {caught:false, isLost:true, hasPhoto:false, inSession: !!activeSession});
+  // Re-render now the entry has its session attached, same reasoning as a
+  // normal catch/blank save
+  renderCatchList(rod);
+  renderSessionFeed();
+  checkAndAwardBadges();
 }
 
 document.getElementById('lost-confirm-yes').addEventListener('click', ()=> performLost(lostConfirmRod));
@@ -8980,8 +9018,8 @@ function attachRodCardHandlers(){
         openRecastConfirm(rod);
         return;
       }
-      // Lost one doesn't touch the timer at all - the rod's still out, the
-      // fight's over, you're just logging what happened. See openLostConfirm.
+      // Lost one logs a proper entry and resets the rod like a blank does -
+      // see performLost for the actual save/reset logic.
       if(action==='lost'){
         openLostConfirm(rod);
         return;
@@ -9445,6 +9483,42 @@ function windOntoBankVerdict(windDir, bankDirection){
   return {tone: 'neutral', text: 'It runs along this bank, not straight on or off.'};
 }
 
+// A small read-only map for "wind onto the bank" - one marker at the venue's
+// own pin, carrying both arrows side by side rather than two overlapping
+// markers at the same point: rust for the bank's saved facing direction
+// (same arrow as the venue-edit compass), blue for the live wind direction.
+// The text verdict next to it still carries the actual meaning - this is a
+// quick-glance picture to go with it, not a replacement for it.
+function windMapArrowHtml(deg, color){
+  if(deg == null) return '<div style="width:26px;height:26px;"></div>';
+  return `<div style="width:26px;height:26px;transform:rotate(${Math.round(deg)}deg);transform-origin:50% 50%;">
+    <svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L24 26 L17 20 L10 26 Z" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg>
+  </div>`;
+}
+function windMapIcon(bankDirection, windDir){
+  return L.divIcon({
+    className: '', iconSize: [58,30], iconAnchor: [29,15],
+    html: `<div style="display:flex;gap:6px;align-items:center;">${windMapArrowHtml(bankDirection, 'var(--rust)')}${windMapArrowHtml(windDir, '#2a6fdb')}</div>`
+  });
+}
+// Keyed by container id so the Timers weather bar and the Forecast popup can
+// each hold their own instance without clashing, and so a stale instance
+// gets torn down instead of leaking when its container is re-rendered.
+let windMapInstances = {};
+function renderWindMap(containerId, coords, bankDirection, windDir){
+  const el = document.getElementById(containerId);
+  if(!el || !coords) return;
+  if(windMapInstances[containerId]){ try{ windMapInstances[containerId].remove(); }catch(e){} delete windMapInstances[containerId]; }
+  const map = L.map(containerId, {
+    zoomControl:false, attributionControl:false, dragging:false, scrollWheelZoom:false,
+    doubleClickZoom:false, boxZoom:false, keyboard:false, touchZoom:false
+  }).setView([coords.lat, coords.lng], 15);
+  windMapInstances[containerId] = map;
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
+  L.marker([coords.lat, coords.lng], {icon: windMapIcon(bankDirection, windDir), interactive:false}).addTo(map);
+  setTimeout(()=>{ try{ map.invalidateSize(); }catch(e){} }, 150);
+}
+
 // WHO's own global solar UV index bands - a bare number ("UV 8") means
 // nothing to most people without looking it up, same reason pressure is
 // shown as "rising/falling" and not just a raw hPa figure.
@@ -9825,6 +9899,9 @@ async function refreshStaleWeather(){
     if(w && weatherCache.sessionId === activeSession.id) weatherCache = Object.assign({}, weatherCache, {weather: w, fetchedAt: Date.now()});
   }catch(e){ console.error('refreshStaleWeather failed', e); }
 }
+// Not remembered across reloads on purpose - a map left open from last
+// session would be an odd thing to find still open on a fresh one
+let sessionWeatherMapOpen = false;
 async function renderSessionWeather(){
   const el = document.getElementById('session-weather-bar');
   if(!el || !activeSession) return;
@@ -9846,6 +9923,7 @@ async function renderSessionWeather(){
     const [weather, rawSunMoon] = coords ? await Promise.all([fetchWeather(coords.lat, coords.lng), fetchSunMoon(coords.lat, coords.lng)]) : [null, null];
     const sunMoon = combineSunMoon(weather, rawSunMoon);
     weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, bankDirection, fetchedAt: Date.now()};
+    sessionWeatherMapOpen = false;
   }
 
   const {weather, moon, bankDirection} = weatherCache;
@@ -9878,8 +9956,27 @@ async function renderSessionWeather(){
       <span>${escapeHtml(parts.join(' · '))}</span>
       ${weatherCache.coords ? `<span style="opacity:.7;flex-shrink:0;">Forecast ›</span>` : ''}
     </div>` +
-    (bankVerdict ? `<div style="margin-top:4px;color:${bankToneColor};">🏖️ ${escapeHtml(bankVerdict.text)}</div>` : '');
+    (bankVerdict ? `<div style="margin-top:4px;color:${bankToneColor};">🏖️ ${escapeHtml(bankVerdict.text)}</div>` : '') +
+    (weatherCache.coords ? `<button type="button" class="mini-btn" id="session-weather-map-toggle" style="margin-top:6px;">🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map</button>
+      <div id="session-weather-map" style="display:${sessionWeatherMapOpen ? 'block' : 'none'};height:160px;margin-top:6px;border-radius:10px;overflow:hidden;"></div>` : '');
   el.onclick = weatherCache.coords ? openForecast : null;
+
+  const mapToggle = document.getElementById('session-weather-map-toggle');
+  if(mapToggle){
+    // The whole bar opens the Forecast on click - this button sits inside
+    // it, so it needs to stop that click reaching the bar
+    mapToggle.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      sessionWeatherMapOpen = !sessionWeatherMapOpen;
+      const mapEl = document.getElementById('session-weather-map');
+      mapEl.style.display = sessionWeatherMapOpen ? 'block' : 'none';
+      mapToggle.textContent = `🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map`;
+      if(sessionWeatherMapOpen) renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null);
+    });
+  }
+  if(sessionWeatherMapOpen && weatherCache.coords){
+    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null);
+  }
 }
 
 // Remembered per device, like the Home weather display mode - List stays
@@ -10085,6 +10182,21 @@ async function openForecast(){
   const whenText = (whenHour && whenHour !== hours[0]) ? 'from ' + fmtClock(whenHour.time) : '';
   let html = stormHour ? stormWarningHtml(isHailNow, whenText) : '';
 
+  // Same map as the Timers weather bar, always on here rather than behind a
+  // toggle - there's room for it, and this is the one place someone's
+  // actually planning ahead rather than glancing mid-session.
+  const bankDirection = weatherCache.bankDirection;
+  const liveWindDir = weatherCache.weather ? weatherCache.weather.windDir : null;
+  const liveBankVerdict = liveWindDir != null ? windOntoBankVerdict(liveWindDir, bankDirection) : null;
+  if(bankDirection != null || liveWindDir != null){
+    const toneColor = liveBankVerdict ? (liveBankVerdict.tone === 'good' ? '#1a7f37' : (liveBankVerdict.tone === 'bad' ? 'var(--muted)' : 'var(--ink)')) : null;
+    html += `<div id="forecast-wind-map" style="height:180px;border-radius:10px;overflow:hidden;margin-bottom:6px;"></div>`
+      + `<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--muted);margin-bottom:10px;">
+          <span>▲ Bank facing</span><span style="color:#2a6fdb;">▲ Wind now</span>
+        </div>`
+      + (liveBankVerdict ? `<p class="pc-line" style="margin:-4px 0 10px;color:${toneColor};">🏖️ ${escapeHtml(liveBankVerdict.text)}</p>` : '');
+  }
+
   // A short plain-language line above the data, same idea as Apple Weather's
   // "Highlights" callout - translate the numbers into the one thing worth
   // knowing before the reader scans the grid themselves.
@@ -10178,6 +10290,10 @@ async function openForecast(){
   html += `<p class="pc-line muted" style="margin-top:10px;">${m.emoji} ${escapeHtml(m.label)}</p>`;
   html += `<p class="pc-line muted" style="margin-top:14px;font-size:11px;">Weather by <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Sun &amp; moon times by <a href="https://sunrise-sunset.org" target="_blank" rel="noopener">Sunrise-Sunset.org</a>.</p>`;
   body.innerHTML = html;
+
+  if(document.getElementById('forecast-wind-map')){
+    renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir);
+  }
 
   body.querySelectorAll('.forecast-view-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
@@ -11917,6 +12033,15 @@ function orderPhotosFishFirst(photos, labels){
   return { photos: idx.map(i=>photos[i]), photoLabels: idx.map(i=>labels[i] || '') };
 }
 
+// The short result label used on every catch-list row - caught, lost, or a
+// plain blank. A lost entry is still caught:false (it counts as a blank for
+// catch-rate purposes - no fish in hand), just tagged with what happened.
+function catchResultLabel(c){
+  if(c.caught) return `${escapeHtml(c.type||'Fish')} — ${formatWeight(c.weight)}`;
+  if(c.isLost) return 'Lost one' + (c.lostReason ? ' — ' + escapeHtml(c.lostReason) : '');
+  return 'No catch';
+}
+
 // The photo that shows the fish itself: the first one not labelled as the scale
 function fishPhotoSrc(c){
   const photos = (c && c.photos) || [];
@@ -11935,7 +12060,7 @@ function catchDetailHtml(c, editable, removable, showDate){
   const dateStr = new Date(c.time).toLocaleDateString(dateLocale(), {day:'numeric', month:'short', year:'numeric'});
   let html = `<div class="profile-catch" data-row-catch="${escapeHtml(c.id)}">
     <div class="pc-head" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-      <span>${showDate ? `<b class="pc-date">${escapeHtml(dateStr)}</b> · ${c.hasKnownTime === false ? '' : escapeHtml(new Date(c.time).toLocaleTimeString(dateLocale(), {hour:'2-digit',minute:'2-digit'})) + ' · '}` : ''}${rodLabel}${c.caught ? ' · '+escapeHtml(c.hook||'') : ' · No catch'}</span>
+      <span>${showDate ? `<b class="pc-date">${escapeHtml(dateStr)}</b> · ${c.hasKnownTime === false ? '' : escapeHtml(new Date(c.time).toLocaleTimeString(dateLocale(), {hour:'2-digit',minute:'2-digit'})) + ' · '}` : ''}${rodLabel}${c.caught ? ' · '+escapeHtml(c.hook||'') : ' · ' + catchResultLabel(c)}</span>
       <span style="display:flex;gap:6px;">
         ${editable ? `<button type="button" class="mini-btn profile-edit-catch" data-catch-id="${c.id}" style="text-transform:none;letter-spacing:normal;">Edit</button>` : ''}
         ${removable ? `<button type="button" class="mini-btn danger profile-remove-catch" data-catch-id="${c.id}" style="text-transform:none;letter-spacing:normal;">Remove</button>` : ''}
@@ -14086,7 +14211,7 @@ function shareOrDownloadCanvas(canvas, filename, shareTitle, shareText, onDone){
 
 // ---------- CSV export (Pro) ----------
 function catchesToCsv(catches, venueNames){
-  const headers = ['Date','Time','Caught','Species','Weight (kg)','Net weight (kg)','Venue','Rig','Baits','Cast distance (m)','Rod note','Temp (C)','Wind (km/h)','Pressure (hPa)','Moon phase'];
+  const headers = ['Date','Time','Caught','Lost reason','Species','Weight (kg)','Net weight (kg)','Venue','Rig','Baits','Cast distance (m)','Rod note','Temp (C)','Wind (km/h)','Pressure (hPa)','Moon phase'];
   const esc = v=>{
     const s = String(v ?? '');
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g,'""') + '"' : s;
@@ -14098,6 +14223,7 @@ function catchesToCsv(catches, venueNames){
       d.toLocaleDateString('en-ZA'),
       c.hasKnownTime ? d.toLocaleTimeString('en-ZA', {hour:'2-digit', minute:'2-digit'}) : '',
       c.caught ? 'Yes' : 'No',
+      c.isLost ? (c.lostReason || 'Lost one') : '',
       c.type || '',
       c.caught ? c.weight : '',
       c.netWeight ?? '',
@@ -16764,7 +16890,7 @@ function renderCatchList(rod){
     : [];
   if(entries.length===0){ el.innerHTML = '<div class="empty">No entries yet this session.</div>'; return; }
   el.innerHTML = entries.slice().reverse().map(c=>{
-    const label = c.caught ? `${escapeHtml(c.type||'Fish')} — ${formatWeight(c.weight)} (${escapeHtml(c.hook||'')})` : `No catch`;
+    const label = c.caught ? `${escapeHtml(c.type||'Fish')} — ${formatWeight(c.weight)} (${escapeHtml(c.hook||'')})` : catchResultLabel(c);
     const time = new Date(c.time).toLocaleTimeString(dateLocale(), {hour:'2-digit',minute:'2-digit'});
     const photoCount = (c.photos && c.photos.length) || 0;
     if(photoCount){ photoGalleryCache[c.id] = c.photos; photoLabelsCache[c.id] = c.photoLabels || []; photoWhenCache[c.id] = {t:c.time, k:c.hasKnownTime !== false}; }
@@ -16800,7 +16926,7 @@ function sessionFeedRowsHtml(entries, emptyMessage, recap){
   }
   return entries.slice().sort((a,b)=> recap ? a.time - b.time : b.time - a.time).map(c=>{
     const rodLabel = c.rodIdentifier ? escapeHtml(c.rodIdentifier) : (RID_LABEL[c.rod] || 'Rod');
-    const label = c.caught ? `${escapeHtml(c.type||'Fish')} — ${formatWeight(c.weight)}` : `No catch`;
+    const label = catchResultLabel(c);
     const timeOnly = new Date(c.time).toLocaleTimeString(dateLocale(), {hour:'2-digit',minute:'2-digit'});
     const time = new Date(c.time).toLocaleDateString(dateLocale(), {day:'numeric', month:'short'}) + '<br>' + timeOnly;
     const photoCount = (c.photos && c.photos.length) || 0;
@@ -16853,7 +16979,7 @@ function sessionLogbookPageHtml(session, entries){
       : '—';
     const photoCount = (c.photos && c.photos.length) || 0;
     if(photoCount){ photoGalleryCache[c.id] = c.photos; photoLabelsCache[c.id] = c.photoLabels || []; photoWhenCache[c.id] = {t:c.time, k:c.hasKnownTime !== false}; }
-    const resultLabel = c.caught ? `${escapeHtml(c.type || 'Fish')} — ${formatWeight(c.weight)}` : 'No catch';
+    const resultLabel = catchResultLabel(c);
     const result = (c.caught && photoCount)
       ? `<button type="button" class="logbook-result-link" data-catch-id="${c.id}" data-photo-index="0">${resultLabel}</button>`
       : resultLabel;
@@ -19607,7 +19733,7 @@ document.getElementById('admin-catch-angler-select').addEventListener('change', 
   catchSel.disabled = false;
   catchSel.innerHTML = '<option value="">Choose...</option>' + adminCatchList.map(c=>{
     const time = new Date(c.time).toLocaleString(dateLocale(), {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
-    const label = c.caught ? `${c.type||'Fish'} — ${formatWeight(c.weight)} (${time})` : `No catch (${time})`;
+    const label = c.caught ? `${c.type||'Fish'} — ${formatWeight(c.weight)} (${time})` : `${c.isLost ? 'Lost one' + (c.lostReason ? ' — ' + c.lostReason : '') : 'No catch'} (${time})`;
     return `<option value="${c.id}">${escapeHtml(label)}</option>`;
   }).join('');
 });
@@ -20366,7 +20492,7 @@ function deskRenderLogBody(pane, d){
   pane.querySelector('#desk-log-body').innerHTML = shown.length ? shown.map(c=>
     `<tr>
       <td>${escapeHtml(fmtCatchWhen(c.time, c.hasKnownTime))}</td>
-      <td>${c.caught ? escapeHtml(c.type || 'Unknown') : '<span class="muted">No catch</span>'}</td>
+      <td>${c.caught ? escapeHtml(c.type || 'Unknown') : '<span class="muted">' + catchResultLabel(c) + '</span>'}</td>
       <td class="num">${c.caught ? escapeHtml(formatWeight(c.weight)) : ''}</td>
       <td class="muted">${escapeHtml(d.venueNames[c.venueId] || '')}</td>
       <td class="muted">${escapeHtml(c.rig || '')}</td>
