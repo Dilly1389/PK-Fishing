@@ -346,7 +346,7 @@
   .start-time-label{font-size:11.5px;color:var(--muted);}
   .btn-pause{background:var(--khaki);color:var(--ink);}
   .btn-reset{background:transparent;color:var(--muted);border:1px solid var(--line);}
-  .btn-recast{
+  .btn-recast, .btn-lost{
     background:transparent;color:var(--dam);border:1px solid var(--dam);
     flex:0 0 auto;min-width:0;padding:6px 10px;font-size:11.5px;
   }
@@ -696,7 +696,7 @@
      for modals that open on top of another modal) and (via closedby) click-outside-to-close
      for free — see the Safari fallback script near the end for browsers without closedby support. */
   dialog#confirm-modal, dialog#forecast-modal, dialog#venue-catches-modal, dialog#venue-edit-modal,
-  dialog#session-edit-modal, dialog#session-recap-modal, dialog#recast-confirm-modal, dialog#pin-drop-modal, dialog#badge-bookcase-modal,
+  dialog#session-edit-modal, dialog#session-recap-modal, dialog#recast-confirm-modal, dialog#lost-confirm-modal, dialog#pin-drop-modal, dialog#badge-bookcase-modal,
   dialog#badge-detail-modal, dialog#follow-list-modal, dialog#profile-modal, dialog#notif-modal,
   dialog#onboarding-modal, dialog#forgot-password-modal, dialog#reset-password-modal, dialog#timers-help-modal, dialog#profile-help-modal,
   dialog#tackle-help-modal, dialog#insights-help-modal, dialog#competitions-help-modal, dialog#photo-modal, dialog#edit-catch-modal, dialog#competition-detail-modal,
@@ -713,6 +713,7 @@
   }
   dialog#confirm-modal::backdrop, dialog#forecast-modal::backdrop, dialog#venue-catches-modal::backdrop,
   dialog#venue-edit-modal::backdrop, dialog#session-edit-modal::backdrop, dialog#session-recap-modal::backdrop, dialog#recast-confirm-modal::backdrop,
+  dialog#lost-confirm-modal::backdrop,
   dialog#pin-drop-modal::backdrop, dialog#badge-bookcase-modal::backdrop, dialog#badge-detail-modal::backdrop,
   dialog#follow-list-modal::backdrop, dialog#profile-modal::backdrop, dialog#notif-modal::backdrop,
   dialog#onboarding-modal::backdrop, dialog#forgot-password-modal::backdrop, dialog#reset-password-modal::backdrop, dialog#timers-help-modal::backdrop,
@@ -2410,6 +2411,19 @@
   </div>
 </dialog>
 
+<dialog id="lost-confirm-modal" closedby="any" aria-label="Log a lost fish?">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">Log this as a lost fish?</h3>
+    <p class="pc-line muted">Doesn't touch the clock or your rig — just saves the rod, time and conditions, so a session where fish were on but didn't land doesn't read as nothing happening at all.</p>
+    <p class="pc-line muted" style="margin-top:10px;">What happened, if you don't mind saying:</p>
+    <div id="lost-reason-options" style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0 4px;"></div>
+    <div class="row2" style="margin-top:14px;">
+      <button class="primary-btn" id="lost-confirm-cancel" style="background:var(--khaki);color:var(--ink);">Cancel</button>
+      <button class="primary-btn" id="lost-confirm-yes">Yes, log it</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="pin-drop-modal" closedby="any" aria-label="Drop a pin">
   <div class="modal-card wide" style="position:relative;">
     <button type="button" id="pin-drop-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:500;">×</button>
@@ -2621,6 +2635,10 @@
     <div class="profile-catch">
       <div class="pc-head">Recast</div>
       <div class="pc-line muted">Tangled line, snag, or just going back out with the same bait? Tap Recast, pick what happened, and it restarts the clock without touching your rig or hooks — it's not a blank, just a fresh soak time. If a rod's been out over an hour, you'll get a gentle nudge asking whether it's honestly worth logging as a blank instead, with a one-tap way to do that if so.</div>
+    </div>
+    <div class="profile-catch">
+      <div class="pc-head">Lost one</div>
+      <div class="pc-line muted">Fight's over and it got away? Tap Lost one once you've got a free moment — it's deliberately not meant for mid-fight. Pick what happened or skip straight to "Yes, log it"; it doesn't touch the clock or your rig. This is what lets a session where fish were on but didn't land read as different from one where nothing happened at all.</div>
     </div>
     <div class="profile-catch">
       <div class="pc-head">Logging a catch</div>
@@ -8601,6 +8619,7 @@ function rodCardHtml(r){
         <div class="bobber-controls">
           <button class="btn btn-start" data-rod="${r}" data-action="start">Start</button>
           <button class="btn btn-recast" data-rod="${r}" data-action="recast" style="display:none;">↻ Recast</button>
+          <button class="btn btn-lost" data-rod="${r}" data-action="lost" style="display:none;">Lost one</button>
           <span class="start-time-label" id="start-time-${r}"></span>
         </div>
       </div>
@@ -8822,6 +8841,61 @@ document.getElementById('recast-confirm-cancel').addEventListener('click', ()=>{
   document.getElementById('recast-confirm-modal').close();
 });
 
+// ---------- Lost one confirmation ----------
+// Same shape as Recast above, but the point here is the opposite: Recast
+// deliberately stays unlogged, Lost one exists purely to log something -
+// a fish was on, it didn't land, and that's a different thing from a blank
+// where nothing ever happened. No blank-nudge needed either: this never
+// touches the catch toggle, so there's no honest-option-to-nudge-towards.
+// None of these are a discretionary choice, same reasoning as Recast's set -
+// a vague "just lost it" catch-all was left out on purpose, since it would
+// become everyone's lazy default and flatten the data; skipping the reason
+// entirely (tap "Yes, log it" with nothing picked) already covers that.
+const LOST_REASONS = ['Hook pulled', 'Spat the hook', 'Line broke', 'Came off at the net', 'Cut off on a snag'];
+let lostConfirmRod = null;
+
+function openLostConfirm(rod){
+  lostConfirmRod = rod;
+  const optionsEl = document.getElementById('lost-reason-options');
+  optionsEl.innerHTML = LOST_REASONS.map(r=>
+    `<button type="button" class="mini-btn lost-reason-btn" data-reason="${escapeHtml(r)}">${escapeHtml(r)}</button>`
+  ).join('');
+  optionsEl.querySelectorAll('.lost-reason-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> performLost(lostConfirmRod, btn.dataset.reason));
+  });
+  document.getElementById('lost-confirm-modal').showModal();
+}
+
+async function performLost(rod, reason){
+  document.getElementById('lost-confirm-modal').close();
+  if(!currentPerson || !rod) return;
+  // Unlike Recast, nothing about the rod's own state changes - the clock,
+  // rig and hooks are left exactly as they are.
+  try{
+    const myId = getMyFishermanId();
+    if(myId){
+      const w = (activeSession && weatherCache.sessionId === activeSession.id) ? weatherCache.weather : null;
+      const m = (activeSession && weatherCache.sessionId === activeSession.id) ? weatherCache.moon : moonPhase();
+      await sbPost('lost_fish', {
+        id: uid(), fisherman_id: myId, rod, reason: reason || null,
+        session_id: activeSession ? activeSession.id : null,
+        venue_id: activeSession ? activeSession.venue_id : null,
+        weather_temp: w ? w.temp : null,
+        weather_wind_speed: w ? w.windSpeed : null,
+        weather_wind_dir: w ? w.windDir : null,
+        weather_cloud_cover: w ? w.cloudCover : null,
+        weather_pressure: w ? w.pressure : null,
+        moon_phase: m ? m.label : null
+      });
+    }
+  }catch(e){ console.error('lost fish logging failed', e); }
+}
+
+document.getElementById('lost-confirm-yes').addEventListener('click', ()=> performLost(lostConfirmRod));
+document.getElementById('lost-confirm-cancel').addEventListener('click', ()=>{
+  document.getElementById('lost-confirm-modal').close();
+});
+
 // What proof the competition behind the running session asks for. Cached per
 // competition; a failed lookup (offline, or the columns not there yet) is not
 // cached and simply means "nothing compulsory".
@@ -8904,6 +8978,12 @@ function attachRodCardHandlers(){
       // see openRecastConfirm for the actual clock-restart logic
       if(action==='recast'){
         openRecastConfirm(rod);
+        return;
+      }
+      // Lost one doesn't touch the timer at all - the rod's still out, the
+      // fight's over, you're just logging what happened. See openLostConfirm.
+      if(action==='lost'){
+        openLostConfirm(rod);
         return;
       }
       // Starting or resetting is exactly the moment the auto rod-setup-collapse
@@ -12088,10 +12168,16 @@ function buildInsightsHtml(catches, venues, sessions){
 
   // ===== Overview =====
   let overview = '';
-  if(caught.length < 10){
-    overview += `<div class="empty" style="text-align:left;margin-bottom:14px;">
-      Only ${caught.length} catch${caught.length===1?'':'es'} logged so far. These numbers will start meaning
-      something around 10–20 catches, and get genuinely useful over a full season.
+  // A plain "only 7 catches, come back later" line gives no sense of
+  // progress. 20 is the real number the pattern-style tables below (pressure,
+  // seasons, month-by-month) are each built around, so count down to it.
+  if(caught.length < 20){
+    const toGo = 20 - caught.length;
+    const pct = Math.round(caught.length/20*100);
+    overview += `<div class="ins-sec" style="margin-bottom:14px;">
+      <p class="sub-heading">Building your patterns</p>
+      <p class="ins-sub" style="margin:-4px 0 8px;">${toGo} more catch${toGo===1?'':'es'} before pressure trends, seasons and month-by-month have enough of your own history to say anything real.</p>
+      <div class="ins-bar"><span style="width:${pct}%"></span></div>
     </div>`;
   }
   const totalWeight = caught.reduce((s,c)=>s+(c.weight||0),0);
@@ -12112,6 +12198,24 @@ function buildInsightsHtml(catches, venues, sessions){
   overview += blanks > 0
     ? `<p class="ins-sub" style="margin:0 0 4px;">You logged ${catches.length} casts: ${caught.length} caught a fish and ${blanks} came up empty (${Math.round(caught.length/catches.length*100)}% catch rate). Rows below read “X fish from Y casts” wherever blanks are logged too.</p>`
     : `<p class="ins-sub" style="margin:0 0 4px;">Tip: log blanks with “No catch” as well — each row below will then show how many casts it took, not just how many fish.</p>`;
+
+  // Species split — composition of what you've actually caught. No "casts"
+  // side here (unlike the tables below): a blank never gets a species, so
+  // there's no meaningful cast count to divide by per species.
+  (function(){
+    const speciesRows = groupStats(c=> c.type ? [c.type] : []);
+    if(speciesRows.length < 2) return;
+    const pct = r=> Math.round(r.count / caught.length * 100);
+    overview += `<div class="ins-sec"><p class="sub-heading">Species split</p><ul class="ins-list">` +
+      speciesRows.map(r=>`<li class="ins-row"><div class="ins-row-top">
+        <div class="ins-main">
+          <b>${escapeHtml(r.label)}</b>
+          <div class="ins-sub">${r.count} fish (${pct(r)}%)</div>
+          <div class="ins-bar"><span style="width:${pct(r)}%"></span></div>
+        </div>
+        <div class="ins-side">${r.weight ? `<b>${formatWeight(r.weight)}</b>` : ''}${r.biggest ? `<div class="ins-sub">biggest ${formatWeight(r.biggest)}</div>` : ''}</div>
+      </div></li>`).join('') + `</ul></div>`;
+  })();
 
   // Time in water before a fish — the average alone hides the shape
   if(withTimer.length){
@@ -12152,7 +12256,6 @@ function buildInsightsHtml(catches, venues, sessions){
         </details>`;
       }).join('') + `</ul></div>`;
   }
-  overview += statTable('Species', groupStats(c=>[c.type]));
 
   // ===== What works =====
   // Five pills - Rigs, Hooks, Rig + bait pairings, Baits and dips, Feed
@@ -12493,6 +12596,46 @@ function buildInsightsHtml(catches, venues, sessions){
   const monthRows = groupStats(c=>[monthKey(c)], {casts:true, labels:monthLabels, order:monthOrder});
   if(monthRows.length > 1) trends += isPro() ? statTable('Month by month', monthRows, 'Newest first, so you can see whether your catch rate is climbing.', 12) : insLocked('Month by month');
 
+  // Catches by month, per species — a recurring calendar-month pattern
+  // (every year folded together), not a timeline like the table above.
+  // Needs its own venue closed-season data to warn on a closed month, which
+  // the app doesn't store anywhere yet, so that part isn't built — this is
+  // just the angler's own history, nothing more.
+  (function(){
+    const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const bySpecies = {};
+    caught.forEach(c=>{
+      if(!c.type) return;
+      const m = new Date(c.time).getMonth();
+      (bySpecies[c.type] || (bySpecies[c.type] = Array(12).fill(0)))[m]++;
+    });
+    // A species needs real history across the year before "best month"
+    // means anything rather than just "the one month you happened to fish"
+    const species = Object.keys(bySpecies).filter(k=> bySpecies[k].reduce((a,b)=>a+b,0) >= 12)
+      .sort((a,b)=> bySpecies[b].reduce((x,y)=>x+y,0) - bySpecies[a].reduce((x,y)=>x+y,0));
+    if(!species.length) return;
+    const grid = species.map(sp=>{
+      const counts = bySpecies[sp];
+      const total = counts.reduce((a,b)=>a+b,0);
+      const max = Math.max(...counts);
+      const rows = monthNames.map((name,i)=>{
+        const c = counts[i];
+        const isBest = c > 0 && c === max;
+        return `<li class="ins-row"><div class="ins-row-top">
+          <div class="ins-main">
+            <b>${name}</b>${isBest ? ' <span class="ins-tag">Best</span>' : ''}
+            <div class="ins-bar"><span style="width:${max ? Math.round(c/max*100) : 0}%"></span></div>
+          </div>
+          <div class="ins-side"><b>${c}</b>${c===0 ? '<div class="ins-sub">Slow</div>' : ''}</div>
+        </div></li>`;
+      }).join('');
+      return `<div class="ins-sec"><p class="sub-heading">${escapeHtml(sp)} by month</p>
+        <p class="ins-sub" style="margin:-4px 0 8px;">${total} catches across every year logged, by calendar month.</p>
+        <ul class="ins-list">${rows}</ul></div>`;
+    }).join('');
+    trends += isPro() ? grid : insLocked('Catches by month');
+  })();
+
   // ===== Sessions =====
   let sessionsHtml = '';
   if(sessions && sessions.length){
@@ -12582,7 +12725,7 @@ function buildInsightsHtml(catches, venues, sessions){
     + group('works', 'What works', 'Rigs, hooks, baits and feed', works)
     + group('where', 'When and where', 'Time of day, moon, pressure, distance, rods, spots, venues and pegs', where)
     + group('sessions', 'Sessions', 'How each trip went', sessionsHtml)
-    + group('trends', 'Over time', 'Seasons and month by month', trends);
+    + group('trends', 'Over time', 'Seasons, month by month, and catches by month per species', trends);
 }
 
 // ---------- Badges ----------
@@ -16491,9 +16634,11 @@ function renderTimers(){
     if(row) row.classList.toggle('bobber-row-running', running);
     const startBtn = document.querySelector('.btn-start[data-rod="'+r+'"]');
     if(startBtn) startBtn.style.display = running ? 'none' : 'inline-block';
-    // Recast only makes sense on a rod that's already out
+    // Recast and Lost one only make sense on a rod that's already out
     const recastBtn = document.querySelector('.btn-recast[data-rod="'+r+'"]');
     if(recastBtn) recastBtn.style.display = running ? 'inline-block' : 'none';
+    const lostBtn = document.querySelector('.btn-lost[data-rod="'+r+'"]');
+    if(lostBtn) lostBtn.style.display = running ? 'inline-block' : 'none';
     const label = document.getElementById('start-time-'+r);
     if(label){
       label.textContent = (t && t.running && t.startTs)
