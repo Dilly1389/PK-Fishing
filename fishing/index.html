@@ -9505,9 +9505,16 @@ function windMapIcon(bankDirection, windDir){
 // each hold their own instance without clashing, and so a stale instance
 // gets torn down instead of leaking when its container is re-rendered.
 let windMapInstances = {};
-function renderWindMap(containerId, coords, bankDirection, windDir){
+async function renderWindMap(containerId, coords, bankDirection, windDir){
   const el = document.getElementById(containerId);
   if(!el || !coords) return;
+  // Leaflet itself is lazy-loaded (see ensureLeaflet) - every other map in
+  // the app awaits this first, and this one was missing it, which is why
+  // the container just sat empty instead of erroring loudly.
+  try{ await ensureLeaflet(); }catch(e){ console.error('renderWindMap: Leaflet failed to load', e); return; }
+  // The toggle can be closed again before the load above finishes - if so,
+  // don't init a map into a container nobody's looking at any more
+  if(!document.getElementById(containerId) || document.getElementById(containerId).offsetParent === null) return;
   if(windMapInstances[containerId]){ try{ windMapInstances[containerId].remove(); }catch(e){} delete windMapInstances[containerId]; }
   const map = L.map(containerId, {
     zoomControl:false, attributionControl:false, dragging:false, scrollWheelZoom:false,
@@ -10292,7 +10299,7 @@ async function openForecast(){
   body.innerHTML = html;
 
   if(document.getElementById('forecast-wind-map')){
-    renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir);
+    await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir);
   }
 
   body.querySelectorAll('.forecast-view-btn').forEach(btn=>{
