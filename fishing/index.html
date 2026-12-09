@@ -1732,8 +1732,8 @@
           </div>
         </div>
         <div class="field">
-          <label>Species (optional)</label>
-          <select id="competition-fishtype"></select>
+          <label>Species (optional) — leave none checked for any species</label>
+          <div id="competition-fishtype" style="max-height:200px;overflow-y:auto;"></div>
         </div>
         <p class="sub-heading">Add anglers</p>
         <div class="field">
@@ -3350,6 +3350,30 @@ function speciesOptionsHtml(person, lead, withOther){
   html += list.map(s=>`<option value="${escapeHtml(s.v)}">${escapeHtml(s.l)}</option>`).join('');
   if(withOther) html += '<option value="Other">Other</option>';
   return html;
+}
+
+// A competition's species restriction used to be one species (fish_type_filter) - now it's
+// zero or more (fish_type_filters, comma-separated text; there's no real array column, and a
+// plain string is all this ever needed since every read already happens client-side after a
+// normal REST fetch, never as a Postgres array filter). fish_type_filters is only ever null on
+// a competition created before this existed, so the old single column is read as a fallback -
+// but only then: a save always nulls fish_type_filter out at the same time it writes the new
+// one (see the create/edit handlers), so an intentional "any species" (nothing checked) can't
+// have stale legacy data make it look restricted again.
+function compSpeciesFilters(comp){
+  if(comp && comp.fish_type_filters) return comp.fish_type_filters.split(',').map(s=>s.trim()).filter(Boolean);
+  if(comp && comp.fish_type_filter) return [comp.fish_type_filter];
+  return [];
+}
+// Checkbox list for a competition's species restriction - same list source each form already
+// used (country-specific for create, the full global list for edit), just rendered as
+// checkboxes instead of a single <select> so more than one can be picked.
+function speciesCheckboxesHtml(list, selected, cbClass){
+  return list.map(s=>{
+    const v = typeof s === 'string' ? s : s.v;
+    const l = typeof s === 'string' ? s : s.l;
+    return `<label class="check-row"><input type="checkbox" class="${cbClass}" value="${escapeHtml(v)}" ${selected.includes(v)?'checked':''}> ${escapeHtml(l)}</label>`;
+  }).join('');
 }
 
 function getTrophySpeciesFor(person){
@@ -9734,7 +9758,7 @@ async function renderActiveCompetitionsBar(){
   try{
     const today = new Date().toISOString().slice(0,10);
     // Fetch by date, then narrow by actual time below
-    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
+    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
     comps = comps.filter(c=> competitionIsLive(c));
     if(!comps.length){ bar.style.display = 'none'; return; }
 
@@ -9781,7 +9805,7 @@ async function renderActiveCompetitionsBar(){
         : 'background:var(--dam);color:#fff;border:2px solid var(--dam);';
       return `<div class="${locked ? '' : 'comp-banner-pick'}" data-comp-id="${c.id}" data-comp-venue="${escapeHtml(c.dam||'')}"
         style="${styles}border-radius:10px;padding:10px 12px;margin-bottom:6px;${locked ? '' : 'cursor:pointer;'}">
-        <i class="ti ti-trophy" style="vertical-align:-2px;" aria-hidden="true"></i> <b>${escapeHtml(c.name)}</b> ${selected ? '— you\'re fishing this' : 'is running'} — ${metricLabel}${c.fish_type_filter ? ', '+escapeHtml(c.fish_type_filter)+' only' : ''}
+        <i class="ti ti-trophy" style="vertical-align:-2px;" aria-hidden="true"></i> <b>${escapeHtml(c.name)}</b> ${selected ? '— you\'re fishing this' : 'is running'} — ${metricLabel}${compSpeciesFilters(c).length ? ', '+escapeHtml(compSpeciesFilters(c).join(', '))+' only' : ''}
         <span style="opacity:.8;">· ${endsLabel}</span>
         ${locked ? '' : `<div style="opacity:.8;margin-top:2px;">${selected ? '✓ Tap again to fish without it' : 'Tap to fish this competition'}</div>`}
       </div>`;
@@ -15405,8 +15429,8 @@ function openBadgeDetailFor(def, count, whenText, personId, isComp){
         const compIds = [...new Set(rows.map(r=> r.competition_id).filter(Boolean))];
         if(compIds.length){
           try{
-            const comps = await sbGet('competitions?select=id,fish_type_filter&id=in.('+compIds.map(encodeURIComponent).join(',')+')');
-            comps.forEach(c=>{ if(c.fish_type_filter) speciesByComp[c.id] = c.fish_type_filter; });
+            const comps = await sbGet('competitions?select=id,fish_type_filter,fish_type_filters&id=in.('+compIds.map(encodeURIComponent).join(',')+')');
+            comps.forEach(c=>{ const species = compSpeciesFilters(c); if(species.length) speciesByComp[c.id] = species.join(', '); });
           }catch(e){ console.error('competition species lookup failed', e); }
         }
         histEl.innerHTML = '<p class="sub-heading" style="margin-bottom:8px;">Every time</p>' +
@@ -17808,7 +17832,7 @@ async function renderHome(){
   try{
     const myId = getMyFishermanId();
     const today = new Date().toISOString().slice(0,10);
-    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
+    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
     comps = comps.filter(c=> competitionIsLive(c));
     const mine = [];
     for(const c of comps){
@@ -18795,7 +18819,7 @@ async function announceFinishedCompetitions(){
     const today = new Date().toISOString().slice(0,10);
     // Include today's competitions too — one ending at 16:00 has genuinely
     // finished by 17:00, even though the date hasn't rolled over yet
-    let candidates = await sbGet('competitions?select=id,name,metric,fish_type_filter,end_date,end_time&end_date=lte.'+today+'&results_sent=is.false');
+    let candidates = await sbGet('competitions?select=id,name,metric,fish_type_filter,fish_type_filters,end_date,end_time&end_date=lte.'+today+'&results_sent=is.false');
     const done = candidates.filter(c=> competitionHasEnded(c));
     for(const c of done){
       // Badges first — if the notify RPC flips results_sent, this branch
@@ -18824,7 +18848,7 @@ async function claimMyCompetitionBadges(){
     const ids = mine.map(r=>r.competition_id).filter(id=> !checked.includes(id));
     if(!ids.length) return;
     const today = new Date().toISOString().slice(0,10);
-    const comps = await sbGet('competitions?select=id,name,metric,fish_type_filter,end_date,end_time&end_date=lte.'+today+'&id=in.('+ids.map(encodeURIComponent).join(',')+')');
+    const comps = await sbGet('competitions?select=id,name,metric,fish_type_filter,fish_type_filters,end_date,end_time&end_date=lte.'+today+'&id=in.('+ids.map(encodeURIComponent).join(',')+')');
     for(const c of comps.filter(c=> competitionHasEnded(c))){
       await awardCompetitionBadges(c, myId);
       checked.push(c.id);
@@ -18849,7 +18873,8 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   }catch(e){ console.error(e); return []; }
   // A catch the organiser rejected after checking it doesn't count
   rows = rows.filter(c=> c.verification_status !== 'rejected');
-  if(comp.fish_type_filter) rows = rows.filter(c=>c.fish_type===comp.fish_type_filter);
+  const compSpecies = compSpeciesFilters(comp);
+  if(compSpecies.length) rows = rows.filter(c=>compSpecies.includes(c.fish_type));
   const byFisherman = {};
   rows.forEach(c=>{
     if(!byFisherman[c.fisherman_id]) byFisherman[c.fisherman_id] = {totalWeight:0, count:0, biggest:0};
@@ -18980,11 +19005,8 @@ function renderCompetitionEditForm(comp, containerEl){
       </div>
     </div>
     <div class="field">
-      <label>Species (optional)</label>
-      <select class="comp-edit-fishtype">
-        <option value="">Any species</option>
-        ${ALL_TROPHY_SPECIES.map(s=>`<option value="${escapeHtml(s)}" ${comp.fish_type_filter===s?'selected':''}>${escapeHtml(s)}</option>`).join('')}
-      </select>
+      <label>Species (optional) — leave none checked for any species</label>
+      <div class="comp-edit-fishtype" style="max-height:200px;overflow-y:auto;">${speciesCheckboxesHtml(ALL_TROPHY_SPECIES, compSpeciesFilters(comp), 'comp-edit-fishtype-cb')}</div>
     </div>
     <p class="sub-heading">Proof for each catch</p>
     ${isPro() ? '' : '<p class="pc-line muted">Compulsory photos are a Pro organiser tool. Existing rules stay as they are.</p>'}
@@ -19012,6 +19034,7 @@ function renderCompetitionEditForm(comp, containerEl){
     if(!startDate || !endDate){ st.textContent = 'Pick a start and end date.'; return; }
     st.textContent = 'Saving...';
     try{
+      const editedSpecies = [...containerEl.querySelectorAll('.comp-edit-fishtype-cb:checked')].map(cb=>cb.value);
       await sbPatch('competitions', 'id=eq.'+comp.id, {
         name,
         dam: containerEl.querySelector('.comp-edit-venue').value.trim(),
@@ -19020,7 +19043,8 @@ function renderCompetitionEditForm(comp, containerEl){
         start_time: containerEl.querySelector('.comp-edit-start-time').value || '00:00',
         end_time: containerEl.querySelector('.comp-edit-end-time').value || '23:59',
         metric: containerEl.querySelector('.comp-edit-metric').value,
-        fish_type_filter: containerEl.querySelector('.comp-edit-fishtype').value || null,
+        fish_type_filter: null,
+        fish_type_filters: editedSpecies.length ? editedSpecies.join(',') : null,
         require_fish_photo: containerEl.querySelector('.comp-edit-require-fish').checked,
         require_scale_photo: containerEl.querySelector('.comp-edit-require-scale').checked
       });
@@ -19042,9 +19066,9 @@ async function renderCompetitions(){
     gate.style.display = 'none';
     createCard.style.display = 'block';
     const fishtypeSel = document.getElementById('competition-fishtype');
-    if(fishtypeSel && !fishtypeSel.options.length){
+    if(fishtypeSel && !fishtypeSel.childElementCount){
       const me = people.find(p=>p.user_id === session.user.id);
-      fishtypeSel.innerHTML = speciesOptionsHtml(me, 'Any species', false);
+      fishtypeSel.innerHTML = speciesCheckboxesHtml(getSpeciesListFor(me), [], 'competition-fishtype-cb');
     }
     renderCompetitionSelectedPills();
     renderCompetitionAnglerSearch();
@@ -19073,7 +19097,7 @@ async function renderCompetitions(){
       const metricLabel = c.metric==='catch_count' ? 'most catches' : (c.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
       const startStr = escapeHtml(c.start_date) + (c.start_time ? ' ' + escapeHtml(String(c.start_time).slice(0,5)) : '');
       const endStr = escapeHtml(c.end_date) + (c.end_time ? ' ' + escapeHtml(String(c.end_time).slice(0,5)) : '');
-      metaHtml = `<p class="pc-line muted">${startStr} → ${endStr}${c.fish_type_filter ? ' · '+escapeHtml(c.fish_type_filter) : ''} · ranked by ${metricLabel}</p>`;
+      metaHtml = `<p class="pc-line muted">${startStr} → ${endStr}${compSpeciesFilters(c).length ? ' · '+escapeHtml(compSpeciesFilters(c).join(', ')) : ''} · ranked by ${metricLabel}</p>`;
       standingsHtml = stats.length
         ? stats.slice(0,10).map((s,i)=>`
             <div class="lb-item comp-standing-row" data-competition-open="${c.id}" data-angler="${s.id}" role="button" tabindex="0" style="padding:8px 0;cursor:pointer;">
@@ -19254,7 +19278,7 @@ async function openCompetitionDetail(comp, anglerId){
   const headerHtml = `
     <h3 style="text-align:left;margin-right:34px;">${escapeHtml(comp.name)}</h3>
     <p class="pc-line muted" style="text-align:left;">${escapeHtml(comp.dam || 'No venue set')}${comp.start_date ? ' · ' + escapeHtml(comp.start_date) + ' → ' + escapeHtml(comp.end_date) : ''}</p>
-    <p class="pc-line muted" style="text-align:left;">Ranked by ${metricLabel}${comp.fish_type_filter ? ' · ' + escapeHtml(comp.fish_type_filter) + ' only' : ''}</p>
+    <p class="pc-line muted" style="text-align:left;">Ranked by ${metricLabel}${compSpeciesFilters(comp).length ? ' · ' + escapeHtml(compSpeciesFilters(comp).join(', ')) + ' only' : ''}</p>
     ${(comp.require_fish_photo || comp.require_scale_photo) ? `<p class="pc-line muted" style="text-align:left;">Every catch needs: ${[comp.require_fish_photo ? 'a fish photo' : '', comp.require_scale_photo ? 'a scale photo' : ''].filter(Boolean).join(' and ')}</p>` : ''}`;
 
   async function showBoard(){
@@ -19294,7 +19318,8 @@ async function openCompetitionDetail(comp, anglerId){
       body.innerHTML = headerHtml + '<div class="empty">Could not load the catches — try again.</div>';
       return;
     }
-    if(comp.fish_type_filter) catches = catches.filter(c=> c.type === comp.fish_type_filter);
+    const angSpecies = compSpeciesFilters(comp);
+    if(angSpecies.length) catches = catches.filter(c=> angSpecies.includes(c.type));
 
     const draw = ()=>{
       const counted = catches.filter(c=> c.verificationStatus !== 'rejected');
@@ -19829,11 +19854,13 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
   st.textContent = 'Creating...';
   try{
     const id = uid();
+    const selectedSpecies = [...fishtypeEl.querySelectorAll('.competition-fishtype-cb:checked')].map(cb=>cb.value);
     const newComp = {
       id, name, dam: damEl.value.trim(),
       start_date: startEl.value, end_date: endEl.value,
       start_time: startTimeEl.value || '00:00', end_time: endTimeEl.value || '23:59',
-      metric: metricEl.value, fish_type_filter: fishtypeEl.value || null,
+      metric: metricEl.value, fish_type_filter: null,
+      fish_type_filters: selectedSpecies.length ? selectedSpecies.join(',') : null,
       require_fish_photo: isPro() && document.getElementById('competition-require-fish').checked,
       require_scale_photo: isPro() && document.getElementById('competition-require-scale').checked,
       creator_user_id: session.user.id
@@ -19919,7 +19946,7 @@ function renderSpectatorHeader(){
   const agoText = ago < 5 ? 'just now' : (ago < 60 ? ago + 's ago' : Math.floor(ago / 60) + 'm ago');
   el.innerHTML = `
     <div class="spec-top"><span class="spec-badge ${ended ? 'done' : (live ? 'live' : 'soon')}">${badge}</span><span class="spec-timing">${escapeHtml(timing)}</span></div>
-    <p class="pc-line muted">${escapeHtml(comp.dam || 'No venue set')} · ${escapeHtml(fmtDate(startAt))} – ${escapeHtml(fmtDate(endAt))} · ranked by ${specMetricLabel(comp)}${comp.fish_type_filter ? ' · ' + escapeHtml(comp.fish_type_filter) + ' only' : ''}</p>
+    <p class="pc-line muted">${escapeHtml(comp.dam || 'No venue set')} · ${escapeHtml(fmtDate(startAt))} – ${escapeHtml(fmtDate(endAt))} · ranked by ${specMetricLabel(comp)}${compSpeciesFilters(comp).length ? ' · ' + escapeHtml(compSpeciesFilters(comp).join(', ')) + ' only' : ''}</p>
     <p class="pc-line muted">Updated ${agoText}</p>`;
 }
 
@@ -19995,7 +20022,8 @@ async function renderSpectatorCatches(comp){
   try{
     let rows = await sbGet('catches?select=id,fisherman_id,fish_type,weight,time,has_known_time,verification_status,photos,photo_labels&caught=eq.true&competition_id=eq.' + comp.id + '&order=time.desc');
     rows = rows.filter(c => c.verification_status !== 'rejected');
-    if(comp.fish_type_filter) rows = rows.filter(c => c.fish_type === comp.fish_type_filter);
+    const specSpecies = compSpeciesFilters(comp);
+    if(specSpecies.length) rows = rows.filter(c => specSpecies.includes(c.fish_type));
     specState.catches = rows;
     renderSpectatorDetails();
     const big = rows.reduce((m, c) => (!m || (c.weight || 0) > (m.weight || 0)) ? c : m, null);
