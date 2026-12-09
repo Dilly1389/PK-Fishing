@@ -18711,7 +18711,11 @@ async function awardCompetitionBadges(comp, onlyFishermanId){
     const participantIds = await loadCompetitionParticipants(comp.id);
     if(!participantIds.length) return;
 
-    const standings = await computeCompetitionLeaderboard(comp, participantIds);
+    // Badges always use the pooled ranking (.stats), even for a competition
+    // tracking 2+ species on "biggest single fish" - there's no per-species
+    // badge variant, so awarding stays based on each angler's single best
+    // catch across every tracked species, same as before this existed.
+    const { stats: standings } = await computeCompetitionLeaderboard(comp, participantIds);
     const awards = []; // {fisherman_id, badge_key}
 
     // Top 3 on this competition's own metric. Ties share a place: two
@@ -18866,11 +18870,18 @@ async function loadCompetitions(){
 }
 // Standings for a competition. Only catches logged during a session started
 // for this competition count — so a catch at another water can't sneak in.
+// Returns {stats, boards}: `stats` is always the pooled ranking (what badge
+// awarding uses, unchanged behaviour). `boards` is only set when the
+// competition tracks 2+ species on "biggest single fish" - one board per
+// species instead of pooling every species into one list, since a pooled
+// ranking across species is a meaningless comparison (a 3kg Bass isn't
+// "bigger" or "smaller" than a 3kg Carp). Display reads `boards` when
+// present and falls back to `stats` otherwise.
 async function computeCompetitionLeaderboard(comp, participantIds){
   let rows = [];
   try{
     rows = await sbGet('catches?select=fisherman_id,weight,fish_type,verification_status&caught=eq.true&competition_id=eq.'+comp.id);
-  }catch(e){ console.error(e); return []; }
+  }catch(e){ console.error(e); return {stats: []}; }
   // A catch the organiser rejected after checking it doesn't count
   rows = rows.filter(c=> c.verification_status !== 'rejected');
   const compSpecies = compSpeciesFilters(comp);
@@ -18888,7 +18899,22 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   });
   const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
   stats.sort((a,b)=> b[metricKey]-a[metricKey]);
-  return stats;
+
+  let boards = null;
+  if(comp.metric === 'biggest_fish' && compSpecies.length > 1){
+    boards = compSpecies.map(sp=>{
+      const bySpecies = {};
+      rows.filter(c=>c.fish_type===sp).forEach(c=>{
+        if(!bySpecies[c.fisherman_id] || (c.weight||0) > bySpecies[c.fisherman_id]) bySpecies[c.fisherman_id] = (c.weight||0);
+      });
+      const spStats = Object.keys(bySpecies).map(fid=>{
+        const p = people.find(x=>x.id===fid);
+        return {id:fid, name: p ? p.name : 'Unknown', biggest: bySpecies[fid]};
+      }).sort((a,b)=> b.biggest - a.biggest);
+      return {species: sp, stats: spStats};
+    });
+  }
+  return {stats, boards};
 }
 
 // Approved participants only — pending requests don't compete, don't
@@ -19092,20 +19118,35 @@ async function renderCompetitions(){
     let standingsHtml = '';
     let metaHtml = '';
     if(c.start_date && c.end_date){
-      const stats = await computeCompetitionLeaderboard(c, participantIds);
+      const { stats, boards } = await computeCompetitionLeaderboard(c, participantIds);
       const metricKey = c.metric==='catch_count' ? 'count' : (c.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
       const metricLabel = c.metric==='catch_count' ? 'most catches' : (c.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
       const startStr = escapeHtml(c.start_date) + (c.start_time ? ' ' + escapeHtml(String(c.start_time).slice(0,5)) : '');
       const endStr = escapeHtml(c.end_date) + (c.end_time ? ' ' + escapeHtml(String(c.end_time).slice(0,5)) : '');
       metaHtml = `<p class="pc-line muted">${startStr} → ${endStr}${compSpeciesFilters(c).length ? ' · '+escapeHtml(compSpeciesFilters(c).join(', ')) : ''} · ranked by ${metricLabel}</p>`;
-      standingsHtml = stats.length
-        ? stats.slice(0,10).map((s,i)=>`
+      // Tracking 2+ species on "biggest single fish" gets one board per species instead of a
+      // single pooled list - a 3kg Bass isn't "bigger" or "smaller" than a 3kg Carp, so mixing
+      // species into one ranking never meant anything.
+      standingsHtml = boards
+        ? boards.map(b=>`
+            <p class="sub-heading" style="margin-top:10px;">🏆 Biggest ${escapeHtml(b.species)}</p>
+            ${b.stats.length
+              ? b.stats.slice(0,5).map((s,i)=>`
+                  <div class="lb-item comp-standing-row" data-competition-open="${c.id}" data-angler="${s.id}" role="button" tabindex="0" style="padding:6px 0;cursor:pointer;">
+                    <div class="lb-rank">${i+1}</div>
+                    <div style="flex:1;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
+                    <div class="lb-stats"><b>${s.biggest.toFixed(2)}kg</b></div>
+                  </div>`).join('')
+              : `<div class="empty">No ${escapeHtml(b.species)} counted yet.</div>`}
+          `).join('')
+        : (stats.length
+          ? stats.slice(0,10).map((s,i)=>`
             <div class="lb-item comp-standing-row" data-competition-open="${c.id}" data-angler="${s.id}" role="button" tabindex="0" style="padding:8px 0;cursor:pointer;">
               <div class="lb-rank">${i+1}</div>
               <div style="flex:1;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
               <div class="lb-stats"><b>${c.metric==='catch_count' ? s[metricKey] : s[metricKey].toFixed(2)+'kg'}</b></div>
             </div>`).join('')
-        : '<div class="empty">No catches counted yet.</div>';
+          : '<div class="empty">No catches counted yet.</div>');
     }
 
     parts.push(`<section class="card">
@@ -19284,10 +19325,24 @@ async function openCompetitionDetail(comp, anglerId){
   async function showBoard(){
     body.innerHTML = headerHtml + '<div class="empty">Loading...</div>';
     const participantIds = await loadCompetitionParticipants(comp.id);
-    const stats = await computeCompetitionLeaderboard(comp, participantIds);
+    const { stats, boards } = await computeCompetitionLeaderboard(comp, participantIds);
     const scoredIds = new Set(stats.map(s=>s.id));
     const quiet = participantIds.filter(id=> !scoredIds.has(id));
-    const rows = stats.map((s,i)=>`
+    // Tracking 2+ species on "biggest single fish" gets one board per species instead of a
+    // single pooled list — see computeCompetitionLeaderboard for why pooling different
+    // species' weights together is a meaningless comparison.
+    const rows = boards
+      ? boards.map(b=>`
+          <p class="sub-heading" style="text-align:left;margin-top:12px;">🏆 Biggest ${escapeHtml(b.species)}</p>
+          ${b.stats.length ? b.stats.map((s,i)=>`
+            <button type="button" class="comp-angler-row" data-angler="${s.id}">
+              <div class="lb-rank">${i+1}</div>
+              <div style="flex:1;min-width:0;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
+              <div><b>${formatWeight(s.biggest)}</b></div>
+              <i class="ti ti-chevron-right" aria-hidden="true"></i>
+            </button>`).join('') : `<div class="empty">No ${escapeHtml(b.species)} counted yet.</div>`}
+        `).join('')
+      : stats.map((s,i)=>`
       <button type="button" class="comp-angler-row" data-angler="${s.id}">
         <div class="lb-rank">${i+1}</div>
         <div style="flex:1;min-width:0;">
@@ -19300,7 +19355,7 @@ async function openCompetitionDetail(comp, anglerId){
     const quietRows = quiet.map(id=>`
       <div class="pc-line muted" style="padding:8px 0;border-bottom:1px solid var(--line);text-align:left;">${escapeHtml(nameOf(id))} · no catches yet</div>`).join('');
     body.innerHTML = headerHtml +
-      '<p class="sub-heading" style="text-align:left;margin-top:12px;">Leaderboard</p>' +
+      (boards ? '' : '<p class="sub-heading" style="text-align:left;margin-top:12px;">Leaderboard</p>') +
       (rows || '<div class="empty">No catches counted yet.</div>') +
       (quietRows ? '<p class="sub-heading" style="text-align:left;margin-top:12px;">Also fishing</p>' + quietRows : '') +
       (stats.length ? '<p class="pc-line muted" style="text-align:left;margin-top:8px;">Tap an angler to see what they caught.</p>' : '');
@@ -20055,7 +20110,7 @@ async function renderSpectatorCompetition(compId){
       return;
     }
     const participantIds = await loadCompetitionParticipants(compId);
-    const stats = await computeCompetitionLeaderboard(comp, participantIds);
+    const { stats, boards } = await computeCompetitionLeaderboard(comp, participantIds);
 
     // Everyone who signed up is listed, even before their first fish
     const quiet = participantIds
@@ -20090,15 +20145,30 @@ async function renderSpectatorCompetition(compId){
     renderSpectatorHeader();
 
     const ended = competitionHasEnded(comp);
-    const winner = stats[0];
+    // Tracking 2+ species on "biggest single fish" gets one board per species instead of a
+    // single pooled list — see computeCompetitionLeaderboard for why. There's no single
+    // "winner" across separate species boards, so that callout only applies to a pooled board.
+    const winner = boards ? null : stats[0];
     document.getElementById('spec-winner').innerHTML = (ended && winner)
       ? `<div class="spec-winner"><span>Winner</span><b>${escapeHtml(winner.name)}</b><span>${escapeHtml(comp.metric==='catch_count' ? winner.count + ' fish' : formatWeight(comp.metric==='biggest_fish' ? winner.biggest : winner.totalWeight))}</span></div>`
       : '';
 
-    const rows = stats.map((s, i) => specRowHtml(comp, s, i + 1)).concat(quiet.map(s => specRowHtml(comp, s, 0)));
-    document.getElementById('spec-board').innerHTML = rows.length
-      ? rows.join('')
-      : '<div class="empty">No anglers have joined yet.</div>';
+    if(boards){
+      document.getElementById('spec-board').innerHTML = boards.map(b=>`
+        <h3 class="spec-h">🏆 Biggest ${escapeHtml(b.species)}</h3>
+        ${b.stats.length ? b.stats.map((s,i)=>`
+          <div class="lb-item${i===0 ? ' spec-leader' : ''}">
+            <div class="lb-rank">${i+1}</div>
+            <div style="flex:1;min-width:0;"><b class="lb-name">${escapeHtml(s.name)}</b></div>
+            <div class="lb-stats"><b>${escapeHtml(formatWeight(s.biggest))}</b></div>
+          </div>`).join('') : `<div class="empty">No ${escapeHtml(b.species)} counted yet.</div>`}
+      `).join('');
+    }else{
+      const rows = stats.map((s, i) => specRowHtml(comp, s, i + 1)).concat(quiet.map(s => specRowHtml(comp, s, 0)));
+      document.getElementById('spec-board').innerHTML = rows.length
+        ? rows.join('')
+        : '<div class="empty">No anglers have joined yet.</div>';
+    }
     await renderSpectatorCatches(comp);
   }catch(e){
     console.error('Spectator competition failed', e);
@@ -20476,7 +20546,10 @@ async function deskFillCompetitionsCard(myId, card){
       if(!(c.start_date && c.end_date && c.start_date <= today && today <= c.end_date)) continue;
       const ids = await loadCompetitionParticipants(c.id);
       if(!ids.includes(myId)) continue;
-      const stats = await computeCompetitionLeaderboard(c, ids);
+      // This widget is a compact "top 3" preview — kept to the pooled ranking even for a
+      // competition tracking several species, rather than a per-species board each; the full
+      // competition page and spectator view are where the per-species boards actually show.
+      const { stats } = await computeCompetitionLeaderboard(c, ids);
       live.push({c, stats: stats.slice(0, 3)});
     }
     if(!card.isConnected) return;
