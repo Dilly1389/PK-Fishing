@@ -854,31 +854,18 @@
             <input type="time" id="competition-end-time" value="23:59">
           </div>
         </div>
-        <div class="row2">
-          <div class="field">
-            <label>Ranked by</label>
-            <select id="competition-metric">
-              <option value="total_weight">Total weight (biggest bag)</option>
-              <option value="catch_count">Most catches</option>
-              <option value="biggest_fish">Biggest single fish</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>Species (optional)</label>
-            <select id="competition-fishtype">
-              <option value="">Any species</option>
-              <option value="Carp">Carp</option>
-              <option value="Mirror Carp">Mirror Carp</option>
-              <option value="Grass Carp">Grass Carp</option>
-              <option value="Barbel">Barbel</option>
-              <option value="Yellowfish">Yellowfish</option>
-              <option value="Bass">Bass</option>
-              <option value="Tilapia">Tilapia</option>
-              <option value="Koi">Koi</option>
-              <option value="Mudfish">Mudfish</option>
-              <option value="Eel">Eel</option>
-            </select>
-          </div>
+        <div class="field">
+          <label>Ranked by</label>
+          <select id="competition-metric">
+            <option value="total_weight">Total weight (biggest bag)</option>
+            <option value="catch_count">Most catches</option>
+            <option value="biggest_fish">Biggest single fish</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Species (optional)</label>
+          <div id="competition-species-picker" style="display:flex;flex-wrap:wrap;gap:10px;"></div>
+          <p class="pc-line muted" style="margin-top:6px;">Leave all unchecked to count any species. With "Biggest single fish", pick 2 or more (e.g. Carp, Barbel, Bass) to run a separate biggest-fish board per species instead of one pooled board.</p>
         </div>
         <p class="sub-heading">Add anglers</p>
         <div class="field">
@@ -1448,6 +1435,28 @@ function getTrophySpeciesFor(person){
     const arr = JSON.parse(person.trophy_species);
     return (Array.isArray(arr) && arr.length) ? arr : DEFAULT_TROPHY_SPECIES;
   }catch(e){ return DEFAULT_TROPHY_SPECIES; }
+}
+
+// A competition's tracked species — [] means "any species". Prefers the
+// multi-species column; falls back to the older single fish_type_filter
+// for competitions created before fish_type_filters existed.
+function getCompetitionSpecies(comp){
+  if(comp && comp.fish_type_filters){
+    try{
+      const arr = JSON.parse(comp.fish_type_filters);
+      if(Array.isArray(arr) && arr.length) return arr;
+    }catch(e){}
+  }
+  if(comp && comp.fish_type_filter) return [comp.fish_type_filter];
+  return [];
+}
+
+function speciesCheckboxesHtml(checkedSpecies, checkboxClass){
+  const checked = checkedSpecies || [];
+  return ALL_TROPHY_SPECIES.map(s=>`
+    <label class="check-row" style="flex-basis:calc(50% - 5px);border-bottom:none;padding:4px 0;">
+      <input type="checkbox" class="${checkboxClass}" value="${escapeHtml(s)}" ${checked.includes(s) ? 'checked' : ''}> ${escapeHtml(s)}
+    </label>`).join('');
 }
 
 // Someone caught something outside the standard list (typed via "Other") —
@@ -4485,7 +4494,7 @@ async function renderActiveCompetitionsBar(){
   if(!isSignedIn() || !myId || !navigator.onLine){ bar.style.display = 'none'; return; }
   try{
     const today = new Date().toISOString().slice(0,10);
-    const comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,end_date&start_date=lte.'+today+'&end_date=gte.'+today);
+    const comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,end_date&start_date=lte.'+today+'&end_date=gte.'+today);
     if(!comps.length){ bar.style.display = 'none'; return; }
 
     // Only the ones I'm actually in (or that are open to everyone)
@@ -4506,6 +4515,7 @@ async function renderActiveCompetitionsBar(){
     bar.innerHTML = mine.map(c=>{
       const metricLabel = c.metric==='catch_count' ? 'most catches'
         : (c.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
+      const species = getCompetitionSpecies(c);
       const endsIn = Math.ceil((new Date(c.end_date+'T23:59:59') - Date.now()) / 86400000);
       const selected = chosenId === c.id;
       // Selected inverts to the card colour with red text — reads clearly in
@@ -4515,7 +4525,7 @@ async function renderActiveCompetitionsBar(){
         : 'background:var(--dam);color:#fff;border:2px solid var(--dam);';
       return `<div class="${locked ? '' : 'comp-banner-pick'}" data-comp-id="${c.id}" data-comp-venue="${escapeHtml(c.dam||'')}"
         style="${styles}border-radius:10px;padding:10px 12px;margin-bottom:6px;${locked ? '' : 'cursor:pointer;'}">
-        🏆 <b>${escapeHtml(c.name)}</b> ${selected ? '— you\'re fishing this' : 'is running'} — ${metricLabel}${c.fish_type_filter ? ', '+escapeHtml(c.fish_type_filter)+' only' : ''}
+        🏆 <b>${escapeHtml(c.name)}</b> ${selected ? '— you\'re fishing this' : 'is running'} — ${metricLabel}${species.length ? ', '+species.map(escapeHtml).join('/')+' only' : ''}
         <span style="opacity:.8;">· ${endsIn <= 1 ? 'ends today' : 'ends in '+endsIn+' days'}</span>
         ${locked ? '' : `<div style="opacity:.8;margin-top:2px;">${selected ? '✓ Tap again to fish without it' : 'Tap to fish this competition'}</div>`}
       </div>`;
@@ -6515,12 +6525,36 @@ async function loadCompetitions(){
 }
 // Standings for a competition. Only catches logged during a session started
 // for this competition count — so a catch at another water can't sneak in.
+// Returns {multi:false, stats:[...]} for a single pooled board, or
+// {multi:true, boards:[{species, stats:[...]}]} when the competition tracks
+// 2+ species with the "biggest single fish" metric — one board per species
+// (e.g. Carp, Barbel, Bass) instead of pooling every species into one list.
 async function computeCompetitionLeaderboard(comp, participantIds){
+  const species = getCompetitionSpecies(comp);
   let rows = [];
   try{
     rows = await sbGet('catches?select=fisherman_id,weight,fish_type&caught=eq.true&competition_id=eq.'+comp.id);
-  }catch(e){ console.error(e); return []; }
-  if(comp.fish_type_filter) rows = rows.filter(c=>c.fish_type===comp.fish_type_filter);
+  }catch(e){
+    console.error(e);
+    return (comp.metric==='biggest_fish' && species.length>1) ? {multi:true, boards:[]} : {multi:false, stats:[]};
+  }
+  if(species.length) rows = rows.filter(c=>species.includes(c.fish_type));
+
+  if(comp.metric==='biggest_fish' && species.length>1){
+    const boards = species.map(sp=>{
+      const byFisherman = {};
+      rows.filter(c=>c.fish_type===sp).forEach(c=>{
+        if(!byFisherman[c.fisherman_id] || (c.weight||0) > byFisherman[c.fisherman_id]) byFisherman[c.fisherman_id] = (c.weight||0);
+      });
+      const stats = Object.keys(byFisherman).map(fid=>{
+        const p = people.find(x=>x.id===fid);
+        return {id:fid, name: p ? p.name : 'Unknown', biggest: byFisherman[fid]};
+      }).sort((a,b)=> b.biggest - a.biggest);
+      return {species: sp, stats};
+    });
+    return {multi:true, boards};
+  }
+
   const byFisherman = {};
   rows.forEach(c=>{
     if(!byFisherman[c.fisherman_id]) byFisherman[c.fisherman_id] = {totalWeight:0, count:0, biggest:0};
@@ -6534,7 +6568,7 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   });
   const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
   stats.sort((a,b)=> b[metricKey]-a[metricKey]);
-  return stats;
+  return {multi:false, stats};
 }
 
 async function loadCompetitionParticipants(competitionId){
@@ -6635,10 +6669,10 @@ function renderCompetitionEditForm(comp, containerEl){
       </div>
       <div class="field">
         <label>Species (optional)</label>
-        <select class="comp-edit-fishtype">
-          <option value="">Any species</option>
-          ${ALL_TROPHY_SPECIES.map(s=>`<option value="${escapeHtml(s)}" ${comp.fish_type_filter===s?'selected':''}>${escapeHtml(s)}</option>`).join('')}
-        </select>
+        <div class="comp-edit-species-picker" style="display:flex;flex-wrap:wrap;gap:10px;">
+          ${speciesCheckboxesHtml(getCompetitionSpecies(comp), 'comp-edit-species-check')}
+        </div>
+        <p class="pc-line muted" style="margin-top:6px;">Pick 2+ with "Biggest single fish" for a separate board per species.</p>
       </div>
     </div>
     <button class="primary-btn comp-edit-save">Save changes</button>
@@ -6651,6 +6685,7 @@ function renderCompetitionEditForm(comp, containerEl){
     const endDate = containerEl.querySelector('.comp-edit-end').value;
     if(!name){ st.textContent = 'Enter a name.'; return; }
     if(!startDate || !endDate){ st.textContent = 'Pick a start and end date.'; return; }
+    const selectedSpecies = Array.from(containerEl.querySelectorAll('.comp-edit-species-check:checked')).map(cb=>cb.value);
     st.textContent = 'Saving...';
     try{
       await sbPatch('competitions', 'id=eq.'+comp.id, {
@@ -6661,7 +6696,8 @@ function renderCompetitionEditForm(comp, containerEl){
         start_time: containerEl.querySelector('.comp-edit-start-time').value || '00:00',
         end_time: containerEl.querySelector('.comp-edit-end-time').value || '23:59',
         metric: containerEl.querySelector('.comp-edit-metric').value,
-        fish_type_filter: containerEl.querySelector('.comp-edit-fishtype').value || null
+        fish_type_filter: selectedSpecies.length === 1 ? selectedSpecies[0] : null,
+        fish_type_filters: selectedSpecies.length ? JSON.stringify(selectedSpecies) : null
       });
       st.textContent = 'Saved.';
       setTimeout(()=>{ renderCompetitions(); }, 700);
@@ -6680,6 +6716,10 @@ async function renderCompetitions(){
     createCard.style.display = 'block';
     renderCompetitionSelectedPills();
     renderCompetitionAnglerSearch();
+    const speciesPicker = document.getElementById('competition-species-picker');
+    if(speciesPicker && !speciesPicker.childElementCount){
+      speciesPicker.innerHTML = speciesCheckboxesHtml([], 'competition-species-check');
+    }
   }else{
     gate.style.display = 'block';
     createCard.style.display = 'none';
@@ -6704,20 +6744,35 @@ async function renderCompetitions(){
     let standingsHtml = '';
     let metaHtml = '';
     if(c.start_date && c.end_date){
-      const stats = await computeCompetitionLeaderboard(c, participantIds);
-      const metricKey = c.metric==='catch_count' ? 'count' : (c.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+      const result = await computeCompetitionLeaderboard(c, participantIds);
       const metricLabel = c.metric==='catch_count' ? 'most catches' : (c.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
+      const species = getCompetitionSpecies(c);
       const startStr = escapeHtml(c.start_date) + (c.start_time ? ' ' + escapeHtml(String(c.start_time).slice(0,5)) : '');
       const endStr = escapeHtml(c.end_date) + (c.end_time ? ' ' + escapeHtml(String(c.end_time).slice(0,5)) : '');
-      metaHtml = `<p class="pc-line muted">${startStr} → ${endStr}${c.fish_type_filter ? ' · '+escapeHtml(c.fish_type_filter) : ''} · ranked by ${metricLabel}</p>`;
-      standingsHtml = stats.length
-        ? stats.slice(0,10).map((s,i)=>`
-            <div class="lb-item" style="padding:8px 0;">
-              <div class="lb-rank">${i+1}</div>
-              <div style="flex:1;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
-              <div class="lb-stats"><b>${c.metric==='catch_count' ? s[metricKey] : s[metricKey].toFixed(2)+'kg'}</b></div>
-            </div>`).join('')
-        : '<div class="empty">No catches counted yet.</div>';
+      metaHtml = `<p class="pc-line muted">${startStr} → ${endStr}${species.length ? ' · '+species.map(escapeHtml).join(', ') : ''} · ranked by ${metricLabel}</p>`;
+      if(result.multi){
+        standingsHtml = result.boards.map(b=>`
+          <p class="sub-heading" style="margin-top:12px;">🏆 Biggest ${escapeHtml(b.species)}</p>
+          ${b.stats.length
+            ? b.stats.slice(0,5).map((s,i)=>`
+                <div class="lb-item" style="padding:6px 0;">
+                  <div class="lb-rank">${i+1}</div>
+                  <div style="flex:1;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
+                  <div class="lb-stats"><b>${s.biggest.toFixed(2)}kg</b></div>
+                </div>`).join('')
+            : '<div class="empty">No '+escapeHtml(b.species)+' counted yet.</div>'}
+        `).join('');
+      }else{
+        const metricKey = c.metric==='catch_count' ? 'count' : (c.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+        standingsHtml = result.stats.length
+          ? result.stats.slice(0,10).map((s,i)=>`
+              <div class="lb-item" style="padding:8px 0;">
+                <div class="lb-rank">${i+1}</div>
+                <div style="flex:1;"><b style="font-size:14px;">${escapeHtml(s.name)}</b></div>
+                <div class="lb-stats"><b>${c.metric==='catch_count' ? s[metricKey] : s[metricKey].toFixed(2)+'kg'}</b></div>
+              </div>`).join('')
+          : '<div class="empty">No catches counted yet.</div>';
+      }
     }
 
     parts.push(`<section class="card">
@@ -7052,12 +7107,13 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
   const startTimeEl = document.getElementById('competition-start-time');
   const endTimeEl = document.getElementById('competition-end-time');
   const metricEl = document.getElementById('competition-metric');
-  const fishtypeEl = document.getElementById('competition-fishtype');
+  const speciesPicker = document.getElementById('competition-species-picker');
   const st = document.getElementById('competition-create-status');
   const name = nameEl.value.trim();
   if(!name){ st.textContent = 'Enter a name.'; return; }
   if(!startEl.value || !endEl.value){ st.textContent = 'Pick a start and end date.'; return; }
   const selectedIds = [...competitionSelectedIds];
+  const selectedSpecies = speciesPicker ? Array.from(speciesPicker.querySelectorAll('input:checked')).map(cb=>cb.value) : [];
   st.textContent = 'Creating...';
   try{
     const id = uid();
@@ -7065,7 +7121,9 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
       id, name, dam: damEl.value.trim(),
       start_date: startEl.value, end_date: endEl.value,
       start_time: startTimeEl.value || '00:00', end_time: endTimeEl.value || '23:59',
-      metric: metricEl.value, fish_type_filter: fishtypeEl.value || null,
+      metric: metricEl.value,
+      fish_type_filter: selectedSpecies.length === 1 ? selectedSpecies[0] : null,
+      fish_type_filters: selectedSpecies.length ? JSON.stringify(selectedSpecies) : null,
       creator_user_id: session.user.id
     });
     for(const fid of selectedIds){
@@ -7073,6 +7131,7 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
     }
     nameEl.value = ''; damEl.value = '';
     startEl.value = ''; endEl.value = '';
+    if(speciesPicker) speciesPicker.querySelectorAll('input:checked').forEach(cb=> cb.checked = false);
     competitionSelectedIds = new Set();
     renderCompetitionSelectedPills();
     document.getElementById('competition-angler-search').value = '';
@@ -7105,10 +7164,10 @@ async function renderSpectatorCompetition(compId){
       return;
     }
     const participantIds = await loadCompetitionParticipants(compId);
-    const stats = await computeCompetitionLeaderboard(comp, participantIds);
-    const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+    const result = await computeCompetitionLeaderboard(comp, participantIds);
     const metricLabel = comp.metric==='catch_count' ? 'most catches'
       : (comp.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
+    const species = getCompetitionSpecies(comp);
 
     const today = new Date().toISOString().slice(0,10);
     const status = (comp.end_date && comp.end_date < today) ? 'Finished'
@@ -7117,21 +7176,38 @@ async function renderSpectatorCompetition(compId){
     const heading = document.querySelector('#panel-leaderboard h2');
     if(heading) heading.textContent = comp.name;
 
-    el.innerHTML = `
-      <p class="pc-line muted" style="margin-bottom:10px;">
-        ${escapeHtml(comp.dam || 'No venue set')}
-        ${comp.start_date ? ' · ' + escapeHtml(comp.start_date) + ' → ' + escapeHtml(comp.end_date) : ''}
-        · ranked by ${metricLabel}${comp.fish_type_filter ? ' · '+escapeHtml(comp.fish_type_filter)+' only' : ''}
-        · <b>${status}</b>
-      </p>
-      ${stats.length
-        ? stats.map((s,i)=>`
+    const standingsHtml = result.multi
+      ? result.boards.map(b=>`
+          <p class="sub-heading" style="margin-top:12px;">🏆 Biggest ${escapeHtml(b.species)}</p>
+          ${b.stats.length
+            ? b.stats.map((s,i)=>`
+                <div class="lb-item">
+                  <div class="lb-rank">${i+1}</div>
+                  <div style="flex:1;"><b class="lb-name">${escapeHtml(s.name)}</b></div>
+                  <div class="lb-stats"><b>${s.biggest.toFixed(2)}kg</b></div>
+                </div>`).join('')
+            : '<div class="empty">No '+escapeHtml(b.species)+' counted yet.</div>'}
+        `).join('')
+      : (result.stats.length
+          ? result.stats.map((s,i)=>{
+              const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+              return `
             <div class="lb-item">
               <div class="lb-rank">${i+1}</div>
               <div style="flex:1;"><b class="lb-name">${escapeHtml(s.name)}</b></div>
               <div class="lb-stats"><b>${comp.metric==='catch_count' ? s[metricKey] : s[metricKey].toFixed(2)+'kg'}</b></div>
-            </div>`).join('')
-        : '<div class="empty">No catches counted yet.</div>'}
+            </div>`;
+            }).join('')
+          : '<div class="empty">No catches counted yet.</div>');
+
+    el.innerHTML = `
+      <p class="pc-line muted" style="margin-bottom:10px;">
+        ${escapeHtml(comp.dam || 'No venue set')}
+        ${comp.start_date ? ' · ' + escapeHtml(comp.start_date) + ' → ' + escapeHtml(comp.end_date) : ''}
+        · ranked by ${metricLabel}${species.length ? ' · '+species.map(escapeHtml).join(', ') : ''}
+        · <b>${status}</b>
+      </p>
+      ${standingsHtml}
     `;
   }catch(e){
     console.error('Spectator competition failed', e);
