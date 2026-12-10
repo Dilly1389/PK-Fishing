@@ -9712,6 +9712,11 @@ const VENUE_MATCH_RADIUS = 500; // metres — same water, not same swim
 
 // ---------- Sessions ----------
 let activeSession = null;
+// Tracks whether the angler has manually tapped a competition banner this
+// session-setup visit, so the auto-select below (for the common "there's
+// exactly one competition I'm in" case) never fights a deliberate opt-out.
+// Reset once a session actually starts, so the next one gets a fresh default.
+let sessionCompUserOverride = false;
 
 async function loadActiveSession(){
   const myId = getMyFishermanId();
@@ -9781,6 +9786,29 @@ async function renderActiveCompetitionsBar(){
     });
     if(!mine.length){ bar.style.display = 'none'; return; }
 
+    // Default to the obvious choice instead of requiring a tap: if there's
+    // exactly one competition the angler qualifies for, and they haven't
+    // deliberately opted out this visit, pick it for them. Still backs off
+    // if they've already typed a venue that doesn't match it, so this never
+    // silently attaches the wrong water.
+    if(!activeSession && !sessionCompUserOverride && mine.length === 1){
+      const hidden = document.getElementById('session-competition');
+      const venueEl = document.getElementById('session-venue');
+      if(hidden && !hidden.value && venueEl){
+        const typedVenue = venueEl.value.trim();
+        const compVenue = mine[0].dam || '';
+        const venueOk = !typedVenue || (compVenue && normVenueName(typedVenue) === normVenueName(compVenue));
+        if(venueOk){
+          hidden.value = mine[0].id;
+          if(!typedVenue){
+            venueEl.value = compVenue;
+            venueEl.readOnly = true;
+            venueEl.style.opacity = '0.6';
+          }
+        }
+      }
+    }
+
     // While a session is running the choice is locked, so just show status
     const locked = !!activeSession;
     const chosenId = locked
@@ -9814,6 +9842,7 @@ async function renderActiveCompetitionsBar(){
     if(!locked){
       bar.querySelectorAll('.comp-banner-pick').forEach(div=>{
         div.addEventListener('click', ()=>{
+          sessionCompUserOverride = true;
           const hidden = document.getElementById('session-competition');
           const venueEl = document.getElementById('session-venue');
           if(hidden.value === div.dataset.compId){
@@ -10434,6 +10463,7 @@ document.getElementById('session-start-btn').addEventListener('click', async ()=
     venueEl.style.opacity = '1';
     document.getElementById('session-competition').value = '';
     document.getElementById('session-peg').value = '';
+    sessionCompUserOverride = false;
     st.textContent = '';
     activeSession = sessionRecord;
     pkTrack('session_started', {rods, hasCompetition: !!competitionId});
