@@ -391,6 +391,8 @@
   }
   .auth-header h2{color:var(--dam);font-size:22px;}
   .field .auth-input{background:var(--paper);border-color:var(--line);}
+  .password-field-wrap{position:relative;}
+  .password-toggle-btn{position:absolute;right:4px;top:0;bottom:0;background:none;border:none;cursor:pointer;font-size:13px;font-weight:700;color:var(--dam);padding:0 10px;font-family:inherit;}
   .field textarea,.field input,.field select{
     width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;
     font-family:inherit;font-size:16px;resize:vertical;background:var(--card-bg);color:var(--ink);
@@ -408,6 +410,10 @@
   .sub-heading{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 10px;}
   /* Insights: collapsible groups of stat rows */
   .ins-group{border:1px solid var(--line);border-radius:12px;background:var(--card-bg);margin:0 0 12px;}
+  .comp-create-toggle{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding-right:28px;position:relative;}
+  .comp-create-toggle::-webkit-details-marker{display:none;}
+  .comp-create-toggle::after{content:'';position:absolute;right:4px;top:50%;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:translateY(-70%) rotate(45deg);}
+  #competition-create-card[open] .comp-create-toggle::after{transform:translateY(-30%) rotate(-135deg);}
   .ins-group > summary{list-style:none;cursor:pointer;padding:14px 44px 14px 16px;min-height:44px;display:flex;flex-direction:column;gap:2px;position:relative;}
   .ins-group > summary::-webkit-details-marker{display:none;}
   .ins-group > summary::after{content:'';position:absolute;right:18px;top:50%;width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:translateY(-70%) rotate(45deg);}
@@ -1324,7 +1330,10 @@
             <div class="field">
               <label>Password</label>
               <input type="text" name="username" autocomplete="username" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;" tabindex="-1" aria-hidden="true">
-              <input type="password" maxlength="200" class="auth-input" id="signup-password" placeholder="Min 8: a-z, A-Z, 0-9 and a symbol" autocomplete="new-password">
+              <div class="password-field-wrap">
+                <input type="password" maxlength="200" class="auth-input" id="signup-password" placeholder="Min 8: a-z, A-Z, 0-9 and a symbol" autocomplete="new-password" style="padding-right:56px;">
+                <button type="button" class="password-toggle-btn" id="signup-password-toggle" aria-label="Show password">Show</button>
+              </div>
               <ul class="password-checklist" id="signup-password-checklist"></ul>
             </div>
             <div id="captcha-signup" style="margin:12px 0;min-height:65px;"></div>
@@ -1348,7 +1357,10 @@
             <div class="field">
               <label>Password</label>
               <input type="text" name="username" autocomplete="username" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;" tabindex="-1" aria-hidden="true">
-              <input type="password" maxlength="200" class="auth-input" id="signin-password" placeholder="Password">
+              <div class="password-field-wrap">
+                <input type="password" maxlength="200" class="auth-input" id="signin-password" placeholder="Password" style="padding-right:56px;">
+                <button type="button" class="password-toggle-btn" id="signin-password-toggle" aria-label="Show password">Show</button>
+              </div>
             </div>
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin-bottom:14px;">
               <input type="checkbox" id="keep-signed-in" checked> Keep me signed in on this device
@@ -1690,8 +1702,8 @@
         <h2>Competitions</h2>
         <p class="pc-line muted">Sign in from the Profile tab to create a competition.</p>
       </section>
-      <section class="card" id="competition-create-card" style="display:none;">
-        <h2>Create a competition</h2>
+      <details class="card" id="competition-create-card" style="display:none;">
+        <summary class="comp-create-toggle"><h2 style="margin:0;">Create a competition</h2></summary>
         <div class="row2">
           <div class="field">
             <label>Name</label>
@@ -1750,7 +1762,7 @@
         <label class="check-row" id="competition-attach-session-row" style="display:none;"><input type="checkbox" id="competition-attach-session" checked> Count my session that's already running (catches from the competition start time)</label>
         <button class="primary-btn" id="competition-create-btn" style="margin-top:10px;">Create competition</button>
         <div class="status" id="competition-create-status"></div>
-      </section>
+      </details>
       <section class="card">
         <h2>All competitions</h2>
         <div id="competitions-list"><div class="empty">No competitions yet — create one above and add the anglers taking part.</div></div>
@@ -2600,13 +2612,19 @@
     <div class="field">
       <label>New password</label>
       <input type="text" name="username" autocomplete="username" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;" tabindex="-1" aria-hidden="true">
-      <input type="password" maxlength="200" class="auth-input" id="reset-password-input" placeholder="Min 8: a-z, A-Z, 0-9 and a symbol" autocomplete="new-password">
+      <div class="password-field-wrap">
+        <input type="password" maxlength="200" class="auth-input" id="reset-password-input" placeholder="Min 8: a-z, A-Z, 0-9 and a symbol" autocomplete="new-password" style="padding-right:56px;">
+        <button type="button" class="password-toggle-btn" id="reset-password-input-toggle" aria-label="Show password">Show</button>
+      </div>
       <ul class="password-checklist" id="reset-password-checklist"></ul>
     </div>
     <div class="field">
       <label>Confirm password</label>
       <input type="text" name="username" autocomplete="username" style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;" tabindex="-1" aria-hidden="true">
-      <input type="password" maxlength="200" class="auth-input" id="reset-password-confirm" placeholder="Type it again" autocomplete="new-password">
+      <div class="password-field-wrap">
+        <input type="password" maxlength="200" class="auth-input" id="reset-password-confirm" placeholder="Type it again" autocomplete="new-password" style="padding-right:56px;">
+        <button type="button" class="password-toggle-btn" id="reset-password-confirm-toggle" aria-label="Show password">Show</button>
+      </div>
     </div>
     <button class="primary-btn" id="reset-password-save-btn">Save new password</button>
     <div class="status" id="reset-password-status"></div>
@@ -2896,6 +2914,10 @@
       <div id="photo-like-wrap"></div>
       <button type="button" class="lb-like-btn" id="photo-comment-jump-btn" aria-label="Jump to comments"><span aria-hidden="true">💬</span><span class="lb-like-count" id="photo-comment-count-text">0</span></button>
       <button type="button" class="lb-like-btn" id="photo-modal-share-btn" style="display:none;" aria-label="Share this catch"><span aria-hidden="true">📤</span><span class="lb-like-count" id="photo-share-count-text">0</span></button>
+    </div>
+    <div id="photo-share-options" style="display:none;text-align:left;font-size:12px;color:var(--muted);margin-top:6px;">
+      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-soak"> Include soak time on the shared image</label>
+      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-bait"> Include bait used on the shared image</label>
     </div>
     <div class="status" id="photo-modal-share-status"></div>
     <div id="photo-likers-list" style="display:none;margin-top:4px;text-align:left;"></div>
@@ -5524,6 +5546,26 @@ document.getElementById('reset-password-save-btn').addEventListener('click', asy
     st.textContent = 'Could not save: ' + (e.message || 'unknown error');
   }
 });
+
+// Toggles one password input between masked and plain text, flipping its own
+// Show/Hide label and aria-label - applied to every password field (signup,
+// signin, and both reset-password fields) so there's one consistent way to
+// check what you've typed before submitting.
+function wirePasswordToggle(inputId, btnId){
+  const input = document.getElementById(inputId);
+  const btn = document.getElementById(btnId);
+  if(!input || !btn) return;
+  btn.addEventListener('click', ()=>{
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Hide' : 'Show';
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+}
+wirePasswordToggle('signup-password', 'signup-password-toggle');
+wirePasswordToggle('signin-password', 'signin-password-toggle');
+wirePasswordToggle('reset-password-input', 'reset-password-input-toggle');
+wirePasswordToggle('reset-password-confirm', 'reset-password-confirm-toggle');
 
 document.getElementById('signup-btn').addEventListener('click', async ()=>{
   const name = document.getElementById('signup-name').value.trim();
@@ -13967,7 +14009,11 @@ async function drawCatchCardImage(opts){
   const MIN_PHOTO_H = 360, TEXT_BLOCK_H = RECORD_IMG_H - 430; // = 320, the original design's photo-to-footer space
   const idealPhotoH = opts.photoImg ? RECORD_IMG_W * (opts.photoImg.naturalHeight / opts.photoImg.naturalWidth) : 430;
   const photoH = Math.max(MIN_PHOTO_H, idealPhotoH);
-  const cardH = photoH + TEXT_BLOCK_H;
+  // Soak time and bait are opt-in extras (see photo-share-options) - each one adds a line's
+  // worth of height so the footer doesn't crowd into "Caught by", rather than being squeezed
+  // into the fixed gap the original two-line design left between them.
+  const extraLines = (opts.soakText ? 1 : 0) + (opts.bait ? 1 : 0);
+  const cardH = photoH + TEXT_BLOCK_H + extraLines * 20;
 
   const { canvas, ctx } = newRecordCanvas(cardH);
   const logo = await loadRecordLogo();
@@ -14037,6 +14083,15 @@ async function drawCatchCardImage(opts){
   ctx.fillStyle = '#C79999';
   ctx.font = '400 13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
   ctx.fillText('Caught by ' + opts.anglerName, 36, by);
+
+  if(opts.bait){
+    by += 20;
+    ctx.fillText(fitText(ctx, 'Bait: ' + opts.bait, RECORD_IMG_W - 72), 36, by);
+  }
+  if(opts.soakText){
+    by += 20;
+    ctx.fillText('Soak time: ' + opts.soakText, 36, by);
+  }
 
   const footY = cardH - 36;
   ctx.strokeStyle = '#4A2525';
@@ -16335,8 +16390,10 @@ function openPhotoModal(src, catchId, index){
 // preference - sharing someone else's photo isn't ours to decide for them.
 async function updatePhotoShareWrap(){
   const btn = document.getElementById('photo-modal-share-btn');
+  const optionsEl = document.getElementById('photo-share-options');
   if(!btn) return;
   btn.style.display = 'none';
+  if(optionsEl) optionsEl.style.display = 'none';
   if(!currentPhotoCatchId || !isSignedIn()) return;
   const myId = getMyFishermanId();
   if(!myId) return;
@@ -16354,7 +16411,29 @@ async function updatePhotoShareWrap(){
   const countEl = document.getElementById('photo-share-count-text');
   if(countEl) countEl.textContent = shareCount;
   btn.style.display = 'flex';
+  if(optionsEl) optionsEl.style.display = 'block';
 }
+// Remembered per device, same pattern as the other local-only toggles (e.g.
+// pk_fishing_phone_view) - so the choice sticks for next time instead of
+// defaulting back on every single share.
+function getShareOptionPref(key, fallback){
+  try{ const v = localStorage.getItem('pk_fishing_share_' + key); return v === null ? fallback : v === 'true'; }catch(e){ return fallback; }
+}
+function setShareOptionPref(key, on){
+  try{ localStorage.setItem('pk_fishing_share_' + key, on ? 'true' : 'false'); }catch(e){}
+}
+(function initShareOptionCheckboxes(){
+  const soakCb = document.getElementById('photo-share-include-soak');
+  const baitCb = document.getElementById('photo-share-include-bait');
+  if(soakCb){
+    soakCb.checked = getShareOptionPref('soak', false);
+    soakCb.addEventListener('change', ()=> setShareOptionPref('soak', soakCb.checked));
+  }
+  if(baitCb){
+    baitCb.checked = getShareOptionPref('bait', false);
+    baitCb.addEventListener('change', ()=> setShareOptionPref('bait', baitCb.checked));
+  }
+})();
 document.getElementById('photo-modal-x').addEventListener('click', ()=>{
   document.getElementById('photo-modal').close();
 });
@@ -16453,13 +16532,19 @@ document.getElementById('photo-modal-share-btn').addEventListener('click', async
     const photoImg = photoSrc ? await loadImageSafe(photoSrc) : null;
     const weightText = formatWeight(c.weight);
     const venueName = venueNameRow || 'Unknown venue';
+    // Both opt-in and off by default - soak time and bait are nice detail for someone who
+    // already fishes, but not everyone wants that much on a card meant to go out publicly.
+    const includeSoak = getShareOptionPref('soak', false) && c.timerElapsed > 0;
+    const includeBait = getShareOptionPref('bait', false) && !!catchingBaitOf(c);
     const canvas = await drawCatchCardImage({
       species: c.type || 'Catch',
       weightText,
       venueName,
       dateText: new Date(c.time).toLocaleDateString(dateLocale(), {day:'numeric', month:'short', year:'numeric'}),
       anglerName: ownerName,
-      isPB, photoImg
+      isPB, photoImg,
+      soakText: includeSoak ? fmtDuration(c.timerElapsed) : null,
+      bait: includeBait ? catchingBaitOf(c) : null
     });
     const shareText = (c.type || 'Catch') + ' — ' + weightText + ' at ' + venueName + '\nLogged on PK Fishing — pksport.co.za/pk-fishing/';
     shareOrDownloadCanvas(canvas, 'pk-fishing-catch.jpg', (c.type||'Catch') + ' — PK Fishing', shareText,
@@ -16974,6 +17059,15 @@ function sessionFeedRowsHtml(entries, emptyMessage, recap){
 function primaryBaitOf(c){
   for(let n=1; n<=MAX_HOOKS; n++){ if(c['hook'+n]) return c['hook'+n]; }
   return c.bom || '';
+}
+// Which bait was actually on the hook that caught the fish (c.hook is "Hook N"), not just
+// whichever hook note happens to come first on the rig - same match Insights' own
+// catchingBaits() uses, duplicated here since that one's scoped inside its own closure.
+// Falls back to primaryBaitOf when the catch has no recorded hook (older data).
+function catchingBaitOf(c){
+  const hookMatch = /Hook (\d+)/.exec(c.hook||'');
+  const onHook = hookMatch ? (c['hook'+hookMatch[1]] || '').trim() : '';
+  return onHook || primaryBaitOf(c);
 }
 function pressureTrendWord(pressureChange){
   if(pressureChange == null) return '';
