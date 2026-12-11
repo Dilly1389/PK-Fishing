@@ -14127,8 +14127,7 @@ async function drawCatchCardImage(opts){
 
   if(opts.bait){
     by += 20;
-    const baitLine = 'Bait: ' + opts.bait + (opts.baitType ? ' (' + opts.baitType + ')' : '');
-    ctx.fillText(fitText(ctx, baitLine, RECORD_IMG_W - 72), 36, by);
+    ctx.fillText(fitText(ctx, 'Bait: ' + opts.bait, RECORD_IMG_W - 72), 36, by);
   }
   if(opts.soakText){
     by += 20;
@@ -16589,7 +16588,7 @@ document.getElementById('share-options-confirm').addEventListener('click', async
     const includeSoak = getShareOptionPref('soak', false) && c.timerElapsed > 0;
     const includeBait = getShareOptionPref('bait', false) && !!catchingBaitOf(c);
     const ownerUserId = (people.find(p=>p.id===ownerId) || {}).user_id;
-    const baitType = includeBait ? await baitTypesFor(ownerUserId, catchingBaitOf(c)) : '';
+    const baitLine = includeBait ? await formatBaitWithTypes(ownerUserId, catchingBaitOf(c)) : '';
     const canvas = await drawCatchCardImage({
       species: c.type || 'Catch',
       weightText,
@@ -16598,8 +16597,7 @@ document.getElementById('share-options-confirm').addEventListener('click', async
       anglerName: ownerName,
       isPB, photoImg,
       soakText: includeSoak ? fmtDuration(c.timerElapsed) : null,
-      bait: includeBait ? catchingBaitOf(c) : null,
-      baitType: baitType || null
+      bait: baitLine || null
     });
     const shareText = (c.type || 'Catch') + ' — ' + weightText + ' at ' + venueName + '\nLogged on PK Fishing — pksport.co.za/pk-fishing/';
     shareOrDownloadCanvas(canvas, 'pk-fishing-catch.jpg', (c.type||'Catch') + ' — PK Fishing', shareText,
@@ -17136,16 +17134,23 @@ function catchingBaitOf(c){
 // goes through a SECURITY DEFINER RPC rather than a direct table read.
 // Best-effort: an unmatched or renamed bait just gets left out rather than
 // failing the whole lookup.
-async function baitTypesFor(ownerUserId, baitText){
+// Returns the bait line fully composed, each name followed by its own type
+// right after it (e.g. "Pineapple (Mielies), White Bloekom (Pop-ups)") -
+// not names first and types last, which left it ambiguous which type
+// belonged to which bait once more than one was on the hook.
+async function formatBaitWithTypes(ownerUserId, baitText){
   const names = parseMultiValue(baitText);
-  if(!ownerUserId || !names.length) return '';
+  if(!names.length) return '';
+  if(!ownerUserId) return names.join(', ');
   try{
     const rows = await sbRpc('get_catch_bait_types', {p_owner_user_id: ownerUserId, p_bait_names: names});
     const typeByName = {};
     (rows||[]).forEach(it=>{ if(it.bait_type) typeByName[(it.name||'').trim().toLowerCase()] = it.bait_type; });
-    const types = [...new Set(names.map(n=> typeByName[n.trim().toLowerCase()]).filter(Boolean))];
-    return types.join(', ');
-  }catch(e){ console.error('baitTypesFor failed', e); return ''; }
+    return names.map(n=>{
+      const t = typeByName[n.trim().toLowerCase()];
+      return t ? (n + ' (' + t + ')') : n;
+    }).join(', ');
+  }catch(e){ console.error('formatBaitWithTypes failed', e); return names.join(', '); }
 }
 function pressureTrendWord(pressureChange){
   if(pressureChange == null) return '';
