@@ -17127,16 +17127,22 @@ function catchingBaitOf(c){
 // Hook notes are just free text (e.g. "Pineapple, White Bloekom" - one or
 // more bait names joined by parseMultiValue/joinMultiValue), with no link
 // back to the tackle item that was logged - so resolving a "type" (Boilies,
-// Pop-ups, etc.) means matching each name against the catch owner's own
-// bait tackle by name. Best-effort: an unmatched or renamed bait just gets
-// left out rather than failing the whole lookup.
+// Pop-ups, etc.) means matching each name against bait tackle the catch
+// owner can see: their own items, plus anyone else's they've shared and
+// ticked "Use" on (the same rule the hook-bait picker itself uses, e.g. a
+// mate's boilie brought along for the session). RLS only lets a viewer read
+// their OWN tackle_item_shares rows, and a mate sharing someone else's
+// catch is exactly the case where the viewer isn't the owner - so this
+// goes through a SECURITY DEFINER RPC rather than a direct table read.
+// Best-effort: an unmatched or renamed bait just gets left out rather than
+// failing the whole lookup.
 async function baitTypesFor(ownerUserId, baitText){
   const names = parseMultiValue(baitText);
   if(!ownerUserId || !names.length) return '';
   try{
-    const items = await sbGet('tackle_items?owner_user_id=eq.'+ownerUserId+'&category=eq.Bait&select=name,bait_type');
+    const rows = await sbRpc('get_catch_bait_types', {p_owner_user_id: ownerUserId, p_bait_names: names});
     const typeByName = {};
-    items.forEach(it=>{ if(it.bait_type) typeByName[(it.name||'').trim().toLowerCase()] = it.bait_type; });
+    (rows||[]).forEach(it=>{ if(it.bait_type) typeByName[(it.name||'').trim().toLowerCase()] = it.bait_type; });
     const types = [...new Set(names.map(n=> typeByName[n.trim().toLowerCase()]).filter(Boolean))];
     return types.join(', ');
   }catch(e){ console.error('baitTypesFor failed', e); return ''; }
