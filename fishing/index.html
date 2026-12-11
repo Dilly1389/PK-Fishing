@@ -14115,7 +14115,7 @@ async function drawCatchCardImage(opts){
   ctx.font = '700 44px "SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace';
   ctx.fillText(opts.weightText, 36, by);
 
-  by = cardH - 100;
+  by = cardH - 100 - extraLines * 20;
   ctx.fillStyle = '#F5EAEA';
   ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
   ctx.fillText(fitText(ctx, opts.venueName + ' · ' + opts.dateText, RECORD_IMG_W - 72), 36, by);
