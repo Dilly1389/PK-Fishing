@@ -706,7 +706,7 @@
   dialog#badge-detail-modal, dialog#follow-list-modal, dialog#profile-modal, dialog#notif-modal,
   dialog#onboarding-modal, dialog#forgot-password-modal, dialog#reset-password-modal, dialog#timers-help-modal, dialog#profile-help-modal,
   dialog#tackle-help-modal, dialog#insights-help-modal, dialog#competitions-help-modal, dialog#photo-modal, dialog#edit-catch-modal, dialog#competition-detail-modal,
-  dialog#plan-detail-modal, dialog#plan-help-modal{
+  dialog#plan-detail-modal, dialog#plan-help-modal, dialog#share-options-modal{
     border:none;padding:0;background:transparent;margin:auto;
     max-width:calc(100vw - 40px);max-height:calc(100vh - 40px);
   }
@@ -726,7 +726,7 @@
   dialog#profile-help-modal::backdrop, dialog#tackle-help-modal::backdrop, dialog#insights-help-modal::backdrop,
   dialog#competitions-help-modal::backdrop, dialog#photo-modal::backdrop,
   dialog#edit-catch-modal::backdrop, dialog#competition-detail-modal::backdrop,
-  dialog#plan-detail-modal::backdrop, dialog#plan-help-modal::backdrop{
+  dialog#plan-detail-modal::backdrop, dialog#plan-help-modal::backdrop, dialog#share-options-modal::backdrop{
     background:rgba(0,0,0,0.55);
   }
   /* Profile and the photo viewer are the two dialogs people actually drill
@@ -2436,6 +2436,21 @@
   </div>
 </dialog>
 
+<dialog id="share-options-modal" closedby="any" aria-label="Share this catch">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">📤 Share this catch</h3>
+    <p class="pc-line muted">Choose what to include on the image before it's shared.</p>
+    <div style="text-align:left;margin-top:10px;">
+      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-soak"> Include soak time</label>
+      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-bait"> Include bait used</label>
+    </div>
+    <div class="row2" style="margin-top:14px;">
+      <button class="primary-btn" id="share-options-cancel" style="background:var(--khaki);color:var(--ink);">Cancel</button>
+      <button class="primary-btn" id="share-options-confirm">Share</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="pin-drop-modal" closedby="any" aria-label="Drop a pin">
   <div class="modal-card wide" style="position:relative;">
     <button type="button" id="pin-drop-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:500;">×</button>
@@ -2914,10 +2929,6 @@
       <div id="photo-like-wrap"></div>
       <button type="button" class="lb-like-btn" id="photo-comment-jump-btn" aria-label="Jump to comments"><span aria-hidden="true">💬</span><span class="lb-like-count" id="photo-comment-count-text">0</span></button>
       <button type="button" class="lb-like-btn" id="photo-modal-share-btn" style="display:none;" aria-label="Share this catch"><span aria-hidden="true">📤</span><span class="lb-like-count" id="photo-share-count-text">0</span></button>
-    </div>
-    <div id="photo-share-options" style="display:none;text-align:left;font-size:12px;color:var(--muted);margin-top:6px;">
-      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-soak"> Include soak time on the shared image</label>
-      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-bait"> Include bait used on the shared image</label>
     </div>
     <div class="status" id="photo-modal-share-status"></div>
     <div id="photo-likers-list" style="display:none;margin-top:4px;text-align:left;"></div>
@@ -14039,7 +14050,7 @@ async function drawCatchCardImage(opts){
   const MIN_PHOTO_H = 360, TEXT_BLOCK_H = RECORD_IMG_H - 430; // = 320, the original design's photo-to-footer space
   const idealPhotoH = opts.photoImg ? RECORD_IMG_W * (opts.photoImg.naturalHeight / opts.photoImg.naturalWidth) : 430;
   const photoH = Math.max(MIN_PHOTO_H, idealPhotoH);
-  // Soak time and bait are opt-in extras (see photo-share-options) - each one adds a line's
+  // Soak time and bait are opt-in extras (see share-options-modal) - each one adds a line's
   // worth of height so the footer doesn't crowd into "Caught by", rather than being squeezed
   // into the fixed gap the original two-line design left between them.
   const extraLines = (opts.soakText ? 1 : 0) + (opts.bait ? 1 : 0);
@@ -16420,10 +16431,8 @@ function openPhotoModal(src, catchId, index){
 // preference - sharing someone else's photo isn't ours to decide for them.
 async function updatePhotoShareWrap(){
   const btn = document.getElementById('photo-modal-share-btn');
-  const optionsEl = document.getElementById('photo-share-options');
   if(!btn) return;
   btn.style.display = 'none';
-  if(optionsEl) optionsEl.style.display = 'none';
   if(!currentPhotoCatchId || !isSignedIn()) return;
   const myId = getMyFishermanId();
   if(!myId) return;
@@ -16441,7 +16450,6 @@ async function updatePhotoShareWrap(){
   const countEl = document.getElementById('photo-share-count-text');
   if(countEl) countEl.textContent = shareCount;
   btn.style.display = 'flex';
-  if(optionsEl) optionsEl.style.display = 'block';
 }
 // Remembered per device, same pattern as the other local-only toggles (e.g.
 // pk_fishing_phone_view) - so the choice sticks for next time instead of
@@ -16534,7 +16542,19 @@ wireModalHistory(document.getElementById('profile-modal'), 'profile');
 wireModalHistory(document.getElementById('photo-modal'), 'photo');
 wireModalHistory(document.getElementById('forecast-modal'), 'forecast');
 wireModalHistory(document.getElementById('plan-detail-modal'), 'plan-detail');
-document.getElementById('photo-modal-share-btn').addEventListener('click', async ()=>{
+wireModalHistory(document.getElementById('share-options-modal'), 'share-options');
+document.getElementById('photo-modal-share-btn').addEventListener('click', ()=>{
+  if(!currentPhotoCatchId) return;
+  const soakCb = document.getElementById('photo-share-include-soak');
+  const baitCb = document.getElementById('photo-share-include-bait');
+  if(soakCb) soakCb.checked = getShareOptionPref('soak', false);
+  if(baitCb) baitCb.checked = getShareOptionPref('bait', false);
+  document.getElementById('share-options-modal').showModal();
+});
+document.getElementById('share-options-cancel').addEventListener('click', ()=>{
+  document.getElementById('share-options-modal').close();
+});
+document.getElementById('share-options-confirm').addEventListener('click', async ()=>{
   // Free for everyone, unlike the Personal Bests / Venue Board record
   // images: a single catch card is the one that functions as a growth
   // loop (shared to people who aren't users yet), not a vanity feature
@@ -16543,6 +16563,7 @@ document.getElementById('photo-modal-share-btn').addEventListener('click', async
   // catch's OWNER, not whoever is signed in and tapping the button.
   const catchId = currentPhotoCatchId;
   if(!catchId) return;
+  document.getElementById('share-options-modal').close();
   const st = document.getElementById('photo-modal-share-status');
   st.textContent = 'Preparing...';
   try{
