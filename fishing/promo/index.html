@@ -2,6 +2,17 @@
 <html lang="en-ZA">
 <head>
 <meta charset="utf-8">
+<script>
+// Automatic clean-up: this page only exists for the summer holiday promo
+// (same TRIAL_PROMO_CUTOFF as fishing/index.html and the Supabase
+// start_my_trial()/is_pro_uid() functions). Once the offer is over there is
+// nothing left to advertise, so send anyone who still lands here (an old ad,
+// a bookmarked link, a stale search result) straight to the normal app
+// instead of leaving a dead "limited-time offer" page live indefinitely.
+if (new Date() >= new Date('2027-02-01T00:00:00+02:00')) {
+  location.replace('/fishing');
+}
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>PK Fishing: summer holiday special — 30 days of Pro, free</title>
 <meta name="description" content="Log 5 catches or blanks before the end of January and unlock a free 30-day Pro trial. New or existing account, it doesn't matter.">
