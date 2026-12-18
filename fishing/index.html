@@ -5060,6 +5060,10 @@ function setKeepSignedIn(keep){
 function saveSession(s){
   session = s;
   try{ sessionStore().setItem('pk_fishing_session', JSON.stringify(s)); }catch(e){}
+  // Persists past sign-out (unlike the session token itself) so this device
+  // is remembered as "has an account here" - see the sign-up-first default
+  // in init(), which only applies to a device that's never reached this.
+  try{ localStorage.setItem('pk_fishing_known_device', 'true'); }catch(e){}
 }
 function clearSession(){
   session = null;
@@ -6244,14 +6248,19 @@ const FREE_LIMITS = {
   trip_plans: {max:1, table:'trip_plans', col:'owner_user_id', label:'planned trip'}
 };
 const TRIAL_CATCHES_NEEDED = 10;
-// December promo: same cutoff/terms as the start_my_trial()/is_pro_uid()
+// Summer holiday promo: same window/terms as the start_my_trial()/is_pro_uid()
 // Supabase functions, kept in sync by hand purely for display text - the
 // real gating already happens server-side regardless of what this shows.
-const TRIAL_PROMO_CUTOFF = new Date('2026-12-16T00:00:00+02:00');
+// Runs from the Friday most SA companies close for the Christmas break
+// through the end of the summer school holidays, not just pre-Christmas -
+// the December promo's own cutoff landed right as the best fishing weeks
+// of the year were starting, so this one covers them instead of stopping short.
+const TRIAL_PROMO_START = new Date('2026-12-18T00:00:00+02:00');
+const TRIAL_PROMO_CUTOFF = new Date('2027-02-01T00:00:00+02:00');
 const TRIAL_CATCHES_NEEDED_PROMO = 5;
 const TRIAL_DAYS_PROMO = 30;
-function trialPromoActiveNow(){ return new Date() < TRIAL_PROMO_CUTOFF; }
-function trialWasPromo(startedAt){ return new Date(startedAt) < TRIAL_PROMO_CUTOFF; }
+function trialPromoActiveNow(){ const now = new Date(); return now >= TRIAL_PROMO_START && now < TRIAL_PROMO_CUTOFF; }
+function trialWasPromo(startedAt){ const t = new Date(startedAt); return t >= TRIAL_PROMO_START && t < TRIAL_PROMO_CUTOFF; }
 // True when this angler may add one more of that kind; otherwise shows the upgrade screen.
 // For tackle, pass the category: each category has its own cap.
 async function checkLimit(kind, category){
@@ -6306,8 +6315,8 @@ async function openUpgrade(reason){
       const usedDays = trialWasPromo(myPlan.trial_started_at) ? TRIAL_DAYS_PROMO : TRIAL_DAYS;
       area.innerHTML = '<div class="pc-line muted">Your free ' + usedDays + '-day trial has been used.</div>';
     }else{
-      // December promo: 5 logged sessions (catches or blanks - real use, not
-      // luck) unlocks a 30-day trial instead of the standard 10-catch/7-day
+      // Summer holiday promo: 5 logged catches or blanks - real use, not
+      // luck - unlocks a 30-day trial instead of the standard 10-catch/7-day
       // one. Same split as start_my_trial() server-side, which is what
       // actually enforces this - this only decides what to show/ask for.
       const isPromo = trialPromoActiveNow();
@@ -6320,7 +6329,7 @@ async function openUpgrade(reason){
       }catch(e){}
       if(n >= needed){
         area.innerHTML = '<button class="primary-btn" id="upgrade-trial-btn">Start my free ' + days + '-day trial</button><div class="pc-line muted" style="margin-top:6px;">One time only. Everything in Pro unlocks for ' + days + ' days.</div>'
-          + (isPromo ? '<div class="pc-line muted" style="margin-top:4px;">🎄 December special, unlocked early.</div>' : '');
+          + (isPromo ? '<div class="pc-line muted" style="margin-top:4px;">☀️ Summer holiday special, unlocked early.</div>' : '');
         document.getElementById('upgrade-trial-btn').addEventListener('click', async (ev)=>{
           ev.target.disabled = true;
           try{
@@ -6337,7 +6346,7 @@ async function openUpgrade(reason){
       }else{
         const left = needed - n;
         area.innerHTML = '<div class="pc-line muted">Log ' + left + (isPromo ? ' more catch or blank' : ' more caught fish')
-          + ' to unlock a free ' + days + '-day Pro trial' + (isPromo ? ' — December special, ends the 15th' : '') + '.</div>';
+          + ' to unlock a free ' + days + '-day Pro trial' + (isPromo ? ' — summer holiday special, ends 31 January' : '') + '.</div>';
       }
     }
   }
@@ -20913,6 +20922,19 @@ document.getElementById('desk-bell').addEventListener('click', ()=> document.get
     if(keepEl) keepEl.checked = localStorage.getItem('pk_fishing_keep_signed_in') !== 'false';
     const signupCountryEl = document.getElementById('signup-country');
     if(signupCountryEl) signupCountryEl.innerHTML = countryOptionsHtml('');
+    // A device that's never signed in here before gets sign-up first, not
+    // sign-in: this screen only ever shows when nobody's currently signed
+    // in, which for a brand-new visitor meant landing on a blank "Sign in"
+    // form with Sign up buried as a small link underneath - backwards for
+    // anyone clicking in fresh (an ad, a shared link, a QR code), and the
+    // actual reason a December ad campaign drove 198 landing page views and
+    // zero signups. A device that's used the app before still defaults to
+    // sign-in, same as today.
+    if(!localStorage.getItem('pk_fishing_known_device')){
+      const signupEl = document.getElementById('signup-form');
+      const signinEl = document.getElementById('signin-form');
+      if(signupEl && signinEl){ signupEl.style.display = 'block'; signinEl.style.display = 'none'; }
+    }
   }catch(e){}
   renderAccountArea();
   await loadPeople();

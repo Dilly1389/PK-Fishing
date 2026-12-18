@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en-ZA">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PK Fishing: summer holiday special — 30 days of Pro, free</title>
+<meta name="description" content="Log 5 catches or blanks before the end of January and unlock a free 30-day Pro trial. New or existing account, it doesn't matter.">
+<meta name="theme-color" content="#B3121F">
+<link rel="icon" href="/fishing/icon-192.png?v=3" type="image/png">
+<link rel="apple-touch-icon" href="/fishing/icon-192.png?v=3">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700;800&family=Roboto+Slab:wght@700;800;900&display=swap">
+<style>
+  /* Every token and component pattern below is copied from pksport.co.za's
+     own site.css (--red/--deep/--rust/--ink/--muted/--line/--bg/--wash,
+     Figtree + Roboto Slab, .btn/.btn-solid, .arena, .ticker, .band,
+     .steps) so this promo page reads as the same site, not a bolted-on
+     ad page. The bold .arena treatment (rather than the calmer hero the
+     /pk-fishing/ product page itself uses) is a deliberate choice for
+     this page specifically: it's cold ad traffic with one offer and one
+     job, where the homepage's higher-contrast, single-CTA style is a
+     better fit than the full product page's multi-section tour.
+  */
+  :root{
+    --red:#B3121F; --deep:#7A0F1A; --rust:#E63946; --ink:#2A1414; --muted:#6B4A4A;
+    --line:#F0D6D6; --bg:#FFFFFF; --wash:#FBF4F3; --card:#FFFFFF;
+    --slab:"Roboto Slab",Rockwell,Georgia,serif;
+    --sans:"Figtree",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ink:#F6EAE8; --muted:#C9A9A6; --line:#3A2626; --bg:#160F0F; --wash:#1D1414; --card:#1F1616;
+    }
+  }
+  :root[data-theme="dark"]{
+    --ink:#F6EAE8; --muted:#C9A9A6; --line:#3A2626; --bg:#160F0F; --wash:#1D1414; --card:#1F1616;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0; background:var(--bg); color:var(--ink); font:400 17px/1.65 var(--sans);}
+  a{color:var(--red); text-decoration:none;}
+  h1,h2,h3{font-family:var(--slab); line-height:1.1; letter-spacing:-.01em; text-wrap:balance; margin:0;}
+  .wrap{width:100%; max-width:1120px; margin:0 auto; padding:0 20px;}
+
+  .site-head{background:var(--bg); border-bottom:1px solid var(--line);}
+  .head-in{display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px;}
+  .brand{display:flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink); font:800 1.35rem var(--slab);}
+  .brand img{width:34px; height:34px; border-radius:9px; display:block;}
+  .brand em{font-style:normal; color:var(--red);}
+  .nav-signin{color:var(--ink); font:600 .95rem var(--sans);}
+  .nav-signin span{color:var(--red); font-weight:700;}
+
+  .btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; padding:0 22px; border-radius:12px; border:2px solid transparent; font:700 1rem var(--sans); cursor:pointer;}
+  .btn-solid{background:var(--red); color:#fff;}
+  .btn-solid:hover{background:var(--deep);}
+
+  .arena{background:#15080A; color:#fff; position:relative; overflow:hidden; isolation:isolate;}
+  .arena::before{content:""; position:absolute; z-index:-1; inset:0; background:linear-gradient(105deg,transparent 0 58%,rgba(179,18,31,.9) 58% 76%,transparent 76% 80%,rgba(230,57,70,.55) 80% 83%,transparent 83%);}
+  .arena-in{display:grid; gap:40px; padding-block:48px 56px; align-items:center;}
+  @media (min-width:900px){ .arena-in{grid-template-columns:1.1fr .9fr; gap:56px; padding-block:72px 80px;} }
+  .chip{display:inline-flex; width:fit-content; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.4); color:#fff; font-size:12px; font-weight:700; letter-spacing:.04em; text-transform:uppercase; padding:6px 12px; border-radius:999px; margin-bottom:18px;}
+  .arena h1{font-size:clamp(2.2rem,5vw,3.6rem); font-weight:900; letter-spacing:-.015em; color:#fff; margin:0 0 .3em;}
+  .arena h1 span{display:block;}
+  .arena h1 .bar{display:inline-block; background:var(--red); padding:.04em .22em .1em; margin-top:.12em; transform:skewX(-7deg); box-shadow:6px 6px 0 rgba(255,255,255,.9);}
+  .arena .lede{font-size:1.15rem; max-width:40em; color:#F1D9DB; margin:0 0 1em;}
+  .hero-cta{display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin:22px 0 10px;}
+  .cta-note{font-size:.9rem; color:#F7C7CB;}
+  .trust-row{display:flex; gap:18px; margin-top:14px; flex-wrap:wrap;}
+  .trust-item{display:flex; align-items:center; gap:6px; font-size:.88rem; color:#F1D9DB;}
+
+  .phone{position:relative; width:min(270px,80vw); border-radius:34px; padding:9px; background:#1b1010; box-shadow:0 30px 60px rgba(30,0,4,.45),0 0 0 2px rgba(255,255,255,.08); margin:0 auto; display:flex; flex-direction:column; gap:12px;}
+  .phone-in{padding:10px 12px 14px; display:flex; flex-direction:column; gap:12px;}
+  .rod-head{display:flex; align-items:center; gap:8px;}
+  .dot{width:12px; height:12px; border-radius:50%; background:#C1440E; flex-shrink:0;}
+  .rod-name{font-weight:700; font-size:13px; color:#fff; font-family:var(--sans);}
+  .timer-row{display:flex; align-items:center; justify-content:space-between; background:rgba(255,255,255,.08); border-radius:10px; padding:10px 12px;}
+  .timer{font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace; font-size:19px; font-weight:700; color:#fff;}
+  .timer-btns{display:flex; gap:5px;}
+  .mini-pill{font-size:9.5px; padding:4px 7px; border-radius:6px; background:rgba(255,255,255,.1); color:#F1D9DB; border:1px solid rgba(255,255,255,.14); white-space:nowrap;}
+  .section-label{font-size:9.5px; text-transform:uppercase; letter-spacing:.06em; color:#FF9CA3; font-weight:700; font-family:var(--sans);}
+  .toggle-row{display:flex; gap:6px;}
+  .toggle-btn{flex:1; text-align:center; font-size:11.5px; font-weight:600; padding:8px 4px; border-radius:8px; background:rgba(255,255,255,.08); color:#F1D9DB;}
+  .toggle-btn.active{background:var(--red); color:#fff;}
+  .field-label{font-size:9.5px; color:#F1D9DB; display:block; margin-bottom:5px; font-family:var(--sans);}
+  .species-row{display:flex; gap:5px; flex-wrap:wrap;}
+  .species-pill{font-size:10.5px; padding:5px 9px; border-radius:999px; background:rgba(255,255,255,.09); color:#F1D9DB;}
+  .species-pill.active{background:#fff; color:#1b1010; font-weight:700;}
+  .weight-input{background:rgba(255,255,255,.09); border-radius:8px; padding:8px 10px; font-size:15px; font-weight:700; color:#fff; font-family:"SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace;}
+  .photo-row{display:flex; gap:7px;}
+  .photo-btn{flex:1; font-size:10.5px; text-align:center; padding:8px 5px; border-radius:8px; background:rgba(255,255,255,.08); color:#F1D9DB;}
+  .log-row{display:flex; gap:7px; margin-top:2px;}
+  .btn-cancel{flex:1; text-align:center; font-size:11.5px; padding:9px; border-radius:8px; background:rgba(255,255,255,.08); color:#F1D9DB;}
+  .btn-log{flex:2; text-align:center; font-size:12.5px; font-weight:700; padding:9px; border-radius:8px; background:var(--red); color:#fff;}
+
+  .ticker{background:var(--red); color:#fff; overflow:hidden; white-space:nowrap; border-block:3px solid #fff; display:flex; transform:skewY(-1deg); margin:0 -2%; width:104%;}
+  .ticker ul{display:flex; flex:none; list-style:none; margin:0; padding:0; animation:tick 36s linear infinite;}
+  .ticker li{font-family:var(--slab); font-weight:800; font-size:1.1rem; padding:12px 0; display:flex; align-items:center; color:#fff;}
+  .ticker li::after{content:""; width:9px; height:9px; background:#fff; transform:rotate(45deg); margin:0 24px;}
+  @keyframes tick{ to{ transform:translateX(-100%); } }
+  @media (prefers-reduced-motion:reduce){ .ticker ul{animation:none;} }
+
+  section{padding:56px 0;}
+  .wash{background:var(--wash);}
+
+  .band{background:var(--deep); color:#fff;}
+  .band h2{color:#fff; margin-bottom:6px;}
+  .band .sub{color:#FFD3D6; font-size:.95rem; margin-bottom:28px;}
+  .feature-grid{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:20px;}
+  @media (max-width:760px){ .feature-grid{grid-template-columns:repeat(2,minmax(0,1fr));} }
+  @media (max-width:420px){ .feature-grid{grid-template-columns:1fr;} }
+  .feature-card{background:rgba(255,255,255,.08); border-radius:14px; padding:20px; display:flex; flex-direction:column; gap:8px;}
+  .feature-card .emoji{font-size:22px;}
+  .feature-card .title{color:#fff; font-weight:700; font-size:15px; font-family:var(--slab);}
+  .feature-card .desc{color:#FFD3D6; font-size:13px; line-height:1.5;}
+
+  .steps-wrap{max-width:720px; margin:0 auto;}
+  .steps{counter-reset:s; list-style:none; padding:0; margin:30px 0 0;}
+  .steps li{counter-increment:s; position:relative; padding:0 0 30px 62px;}
+  .steps li::before{content:counter(s); position:absolute; left:0; top:0; width:42px; height:42px; border-radius:50%; background:var(--red); color:#fff; display:grid; place-items:center; font:800 1.1rem var(--slab);}
+  .steps li::after{content:""; position:absolute; left:20px; top:46px; bottom:6px; width:2px; background:var(--line);}
+  .steps li:last-child::after{display:none;}
+  .steps b{display:block; font:700 1.15rem var(--slab); margin-bottom:2px;}
+  .steps span{color:var(--muted);}
+
+  .cta-end{text-align:center; background:var(--wash);}
+  .cta-end .line{font-family:var(--slab); font-weight:800; font-size:1.4rem; margin-bottom:16px;}
+
+  .site-foot{background:var(--deep); color:#FFE3E5; padding:40px 0 28px; font-size:.9rem;}
+  .foot-top{display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;}
+  .foot-brand{display:flex; align-items:center; gap:10px; font:800 1.1rem var(--slab); color:#fff;}
+  .foot-brand img{width:28px; background:#fff; border-radius:7px; padding:2px;}
+  .legal{border-top:1px solid rgba(255,255,255,.18); margin-top:20px; padding-top:16px; color:#F7C7CB; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;}
+  .legal a{color:#F7C7CB;}
+</style>
+</head>
+<body>
+
+<header class="site-head">
+  <div class="wrap head-in">
+    <a class="brand" href="/fishing"><img src="/fishing/icon-192.png?v=3" alt="PK Fishing"><span>PK <em>Fishing</em></span></a>
+    <a href="/fishing" class="nav-signin">Already have an account? <span>Sign in</span></a>
+  </div>
+</header>
+
+<main>
+
+<section class="arena">
+  <div class="wrap arena-in">
+    <div>
+      <div class="chip">Limited-time offer</div>
+      <h1>
+        <span>Log 5 catches or blanks.</span>
+        <span class="bar">Get a free month of Pro.</span>
+      </h1>
+      <p class="lede">Real fishing, not luck, is what counts — a blank logged honestly is worth exactly as much as a catch. New or existing account, it doesn't matter. Hit 5 and unlock 30 days of Pro, free.</p>
+      <div class="hero-cta">
+        <a href="/fishing" class="btn btn-solid">Create your free account</a>
+      </div>
+      <div class="cta-note">Takes under a minute. No card needed.</div>
+      <div class="trust-row">
+        <div class="trust-item">✓ Free to start</div>
+        <div class="trust-item">✓ Built for SA anglers</div>
+        <div class="trust-item">✓ Works on any phone</div>
+      </div>
+    </div>
+    <div>
+      <div class="phone">
+        <div class="phone-in">
+          <div class="rod-head"><span class="dot"></span><span class="rod-name">Monster Machine</span></div>
+          <div class="timer-row">
+            <span class="timer">00:41:12</span>
+            <div class="timer-btns"><span class="mini-pill">↻ Recast</span><span class="mini-pill">Lost one</span></div>
+          </div>
+          <div class="section-label">Record a catch</div>
+          <div class="toggle-row">
+            <div class="toggle-btn active">Caught a fish</div>
+            <div class="toggle-btn">No catch</div>
+          </div>
+          <div>
+            <span class="field-label">Type of fish</span>
+            <div class="species-row">
+              <span class="species-pill active">Carp</span>
+              <span class="species-pill">Barbel</span>
+              <span class="species-pill">Yellowfish</span>
+              <span class="species-pill">Mudfish</span>
+            </div>
+          </div>
+          <div>
+            <span class="field-label">Weight (kg)</span>
+            <div class="weight-input">2.47</div>
+          </div>
+          <div class="photo-row">
+            <div class="photo-btn">📷 Take photo</div>
+            <div class="photo-btn">🖼 Gallery</div>
+          </div>
+          <div class="log-row">
+            <div class="btn-cancel">Cancel</div>
+            <div class="btn-log">Log entry</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="ticker" aria-hidden="true">
+  <ul>
+    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li>
+    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li>
+  </ul>
+</div>
+
+<section class="band">
+  <div class="wrap">
+    <h2>What's inside Pro</h2>
+    <p class="sub">The logbook, competitions and share cards above are free for everyone — Pro adds this on top.</p>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="emoji">🧰</div>
+        <div class="title">Unlimited tackle box</div>
+        <div class="desc">Free caps you at 3 baits, 3 dips, and 1 each of rods, reels, line and hooks. Pro removes every limit.</div>
+      </div>
+      <div class="feature-card">
+        <div class="emoji">🪢</div>
+        <div class="title">Unlimited rigs, combos &amp; trips</div>
+        <div class="desc">Free gets 1 saved rig, 3 bait combinations, and 1 planned trip at a time.</div>
+      </div>
+      <div class="feature-card">
+        <div class="emoji">🌦️</div>
+        <div class="title">Weather on every catch</div>
+        <div class="desc">Wind, pressure and conditions logged automatically with each entry.</div>
+      </div>
+      <div class="feature-card">
+        <div class="emoji">🏅</div>
+        <div class="title">Your full badge collection, on display</div>
+        <div class="desc">You earn every badge for free — Pro lets you actually show them off.</div>
+      </div>
+      <div class="feature-card">
+        <div class="emoji">📊</div>
+        <div class="title">Share your bests &amp; venue boards</div>
+        <div class="desc">Post your personal bests and venue leaderboards publicly.</div>
+      </div>
+      <div class="feature-card">
+        <div class="emoji">🗂️</div>
+        <div class="title">Bulk import &amp; organiser tools</div>
+        <div class="desc">Import your tackle box from a spreadsheet, and confirm or reject catches when you run a competition.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap steps-wrap">
+    <h2 style="text-align:center;">How the offer works</h2>
+    <ol class="steps">
+      <li><b>Create your account</b><span>New here, or already signed up and never logged a thing — either way, you qualify.</span></li>
+      <li><b>Log 5 catches or blanks</b><span>On your next few trips, whichever comes first. Takes seconds each time.</span></li>
+      <li><b>Pro unlocks, free</b><span>30 days of Pro, automatically — no card, no catch.</span></li>
+    </ol>
+  </div>
+</section>
+
+<section class="cta-end">
+  <div class="wrap">
+    <div class="line">Your next catch could be the first of five.</div>
+    <a href="/fishing" class="btn btn-solid">Create your free account</a>
+  </div>
+</section>
+
+</main>
+
+<footer class="site-foot">
+  <div class="wrap">
+    <div class="foot-top">
+      <div class="foot-brand"><img src="/fishing/icon-192.png?v=3" alt="PK Fishing">PK Fishing</div>
+    </div>
+    <div class="legal">
+      <span>© 2026 PK Fishing. Created by PK Sport.</span>
+      <span><a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a></span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
