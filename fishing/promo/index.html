@@ -93,7 +93,7 @@
   .btn-log{flex:2; text-align:center; font-size:12.5px; font-weight:700; padding:9px; border-radius:8px; background:var(--red); color:#fff;}
 
   .ticker{background:var(--red); color:#fff; overflow:hidden; white-space:nowrap; border-block:3px solid #fff; display:flex; transform:skewY(-1deg); margin:0 -2%; width:104%;}
-  .ticker ul{display:flex; flex:none; list-style:none; margin:0; padding:0; animation:tick 60s linear infinite;}
+  .ticker ul{display:flex; flex:none; list-style:none; margin:0; padding:0; animation:tick 220s linear infinite;}
   .ticker li{font-family:var(--slab); font-weight:800; font-size:1.1rem; padding:12px 0; display:flex; align-items:center; color:#fff;}
   .ticker li::after{content:""; width:9px; height:9px; background:#fff; transform:rotate(45deg); margin:0 24px;}
   @keyframes tick{ to{ transform:translateX(-100%); } }
@@ -208,11 +208,27 @@
 </section>
 
 <div class="ticker" aria-hidden="true">
-  <ul>
+  <ul id="tickerList">
     <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li><li>Reel Records</li><li>Fins of Fame badges</li><li>Catch rates</li><li>Weather on every catch</li><li>Venue record boards</li><li>Trip planning</li><li>Night Owl badge</li><li>Grand Slam badge</li><li>Rare Catch badge</li><li>Here for the Beer badge</li>
     <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li><li>Reel Records</li><li>Fins of Fame badges</li><li>Catch rates</li><li>Weather on every catch</li><li>Venue record boards</li><li>Trip planning</li><li>Night Owl badge</li><li>Grand Slam badge</li><li>Rare Catch badge</li><li>Here for the Beer badge</li>
   </ul>
 </div>
+<script>
+// Shuffle the ticker's words on each load so it doesn't read as a fixed
+// sequence. Duplicates the shuffled set twice, same as the static markup
+// above (which stays as the no-JS fallback) - that doubling is what makes
+// the translateX(-100%) loop in the CSS above look seamless.
+(function(){
+  var items = ['Rod timers','Blanks count too','Biggest fish','Personal bests','Live competitions','Tackle box','Reel Records','Fins of Fame badges','Catch rates','Weather on every catch','Venue record boards','Trip planning','Night Owl badge','Grand Slam badge','Rare Catch badge','Here for the Beer badge'];
+  for(var i=items.length-1;i>0;i--){
+    var j=Math.floor(Math.random()*(i+1));
+    var t=items[i]; items[i]=items[j]; items[j]=t;
+  }
+  var html = items.map(function(t){return '<li>'+t+'</li>';}).join('');
+  var el = document.getElementById('tickerList');
+  if(el) el.innerHTML = html + html;
+})();
+</script>
 
 <section class="band">
   <div class="wrap">
