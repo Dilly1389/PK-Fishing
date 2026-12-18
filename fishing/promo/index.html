@@ -41,10 +41,12 @@
   .wrap{width:100%; max-width:1120px; margin:0 auto; padding:0 20px;}
 
   .site-head{background:var(--bg); border-bottom:1px solid var(--line);}
-  .head-in{display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px;}
+  .head-in{display:flex; align-items:center; justify-content:space-between; gap:16px; min-height:68px; flex-wrap:wrap;}
   .brand{display:flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink); font:800 1.35rem var(--slab);}
   .brand img{width:34px; height:34px; border-radius:9px; display:block;}
   .brand em{font-style:normal; color:var(--red);}
+  .nav-links{display:flex; align-items:center; gap:24px; flex-wrap:wrap;}
+  .nav-links a{color:var(--ink); font:600 .95rem var(--sans); text-decoration:none;}
   .nav-signin{color:var(--ink); font:600 .95rem var(--sans);}
   .nav-signin span{color:var(--red); font-weight:700;}
 
@@ -91,7 +93,7 @@
   .btn-log{flex:2; text-align:center; font-size:12.5px; font-weight:700; padding:9px; border-radius:8px; background:var(--red); color:#fff;}
 
   .ticker{background:var(--red); color:#fff; overflow:hidden; white-space:nowrap; border-block:3px solid #fff; display:flex; transform:skewY(-1deg); margin:0 -2%; width:104%;}
-  .ticker ul{display:flex; flex:none; list-style:none; margin:0; padding:0; animation:tick 36s linear infinite;}
+  .ticker ul{display:flex; flex:none; list-style:none; margin:0; padding:0; animation:tick 60s linear infinite;}
   .ticker li{font-family:var(--slab); font-weight:800; font-size:1.1rem; padding:12px 0; display:flex; align-items:center; color:#fff;}
   .ticker li::after{content:""; width:9px; height:9px; background:#fff; transform:rotate(45deg); margin:0 24px;}
   @keyframes tick{ to{ transform:translateX(-100%); } }
@@ -136,7 +138,11 @@
 <header class="site-head">
   <div class="wrap head-in">
     <a class="brand" href="/fishing"><img src="/fishing/icon-192.png?v=3" alt="PK Fishing"><span>PK <em>Fishing</em></span></a>
-    <a href="/fishing" class="nav-signin">Already have an account? <span>Sign in</span></a>
+    <nav class="nav-links" aria-label="Main">
+      <a href="/">Home</a>
+      <a href="/pk-fishing/">PK Fishing</a>
+      <a href="/fishing" class="nav-signin">Already have an account? <span>Sign in</span></a>
+    </nav>
   </div>
 </header>
 
@@ -203,8 +209,8 @@
 
 <div class="ticker" aria-hidden="true">
   <ul>
-    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li>
-    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li>
+    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li><li>Reel Records</li><li>Fins of Fame badges</li><li>Catch rates</li><li>Weather on every catch</li><li>Venue record boards</li><li>Trip planning</li><li>Night Owl badge</li><li>Grand Slam badge</li><li>Rare Catch badge</li><li>Here for the Beer badge</li>
+    <li>Rod timers</li><li>Blanks count too</li><li>Biggest fish</li><li>Personal bests</li><li>Live competitions</li><li>Tackle box</li><li>Reel Records</li><li>Fins of Fame badges</li><li>Catch rates</li><li>Weather on every catch</li><li>Venue record boards</li><li>Trip planning</li><li>Night Owl badge</li><li>Grand Slam badge</li><li>Rare Catch badge</li><li>Here for the Beer badge</li>
   </ul>
 </div>
 
@@ -273,7 +279,7 @@
       <div class="foot-brand"><img src="/fishing/icon-192.png?v=3" alt="PK Fishing">PK Fishing</div>
     </div>
     <div class="legal">
-      <span>© 2026 PK Fishing. Created by PK Sport.</span>
+      <span>© 2026 PK Fishing. Created by <a href="/">PK Sport</a>.</span>
       <span><a href="/terms/">Terms</a> · <a href="/privacy/">Privacy</a></span>
     </div>
   </div>
