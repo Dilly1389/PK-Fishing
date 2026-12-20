@@ -61,6 +61,11 @@ if (new Date() >= new Date('2027-02-01T00:00:00+02:00')) {
   .nav-links a{color:var(--ink); font:600 .95rem var(--sans); text-decoration:none;}
   .nav-signin{color:var(--ink); font:600 .95rem var(--sans);}
   .nav-signin span{color:var(--red); font-weight:700;}
+  /* Below 600px the full nav (Home, PK Fishing, Sign in) wraps onto three
+     stacked lines and pushes the actual offer down the page - this is cold
+     ad traffic, so on a phone keep only the one thing that matters: Sign in,
+     same minimal header this page started with. */
+  @media (max-width:600px){ .nav-links a:not(.nav-signin){display:none;} }
 
   .btn{display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:48px; padding:0 22px; border-radius:12px; border:2px solid transparent; font:700 1rem var(--sans); cursor:pointer;}
   .btn-solid{background:var(--red); color:#fff;}
