@@ -4523,6 +4523,11 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
   const typeOtherVal = document.getElementById('edit-catch-type-other').value.trim();
   const typeValue = typeSelVal === 'Other' ? typeOtherVal : typeSelVal;
 
+  if(!editPhotosOnly && editCaught && !typeValue){
+    document.getElementById('edit-catch-status').textContent = 'Enter what you caught — pick a species, or type one in if you chose Other.';
+    return;
+  }
+
   if(!editPhotosOnly){
     c.caught = editCaught;
     c.hook = editCaught ? document.getElementById('edit-catch-hook').value : '';
@@ -11980,6 +11985,10 @@ function buildCatchEntry(rod){
 let pendingEntry = null;
 
 function showConfirmation(entry){
+  if(entry.caught && !entry.type){
+    alert('Enter what you caught — pick a species, or type one in if you chose Other.');
+    return;
+  }
   if(entry.caught && entry.netWeight > 0 && entry.weight <= 0){
     alert('The net weight must be less than the scale reading. Check the weight and the net weight and try again.');
     return;
