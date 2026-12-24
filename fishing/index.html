@@ -3366,9 +3366,21 @@ const COMPETITION_BADGE_DEFS = [
 // rather than one generic "Yellowfish" that would wrongly badge both.
 const RARE_SPECIES = ['Eel','Koi','Largemouth Yellowfish'];
 
+// South African entries below were cross-checked against SANBI, IUCN range
+// data, FishBase, the FBIS-linked iNaturalist South Africa freshwater-fish
+// project and Skelton's species accounts (see "South African Angling
+// Species" doc) — only species the sources confirm anglers actually target
+// are included; generic buckets (Yellowfish, Bass, Tilapia, Mudfish, Eel)
+// stay available for anyone unsure which variant they caught.
 const ALL_TROPHY_SPECIES = [
-  'Carp','Mirror Carp','Grass Carp','Barbel','Yellowfish','Largemouth Yellowfish','Smallmouth Yellowfish','Scaly Yellowfish',
-  'Bass','Tilapia','Koi','Mudfish','Eel',
+  'Carp','Mirror Carp','Leather Carp','Grass Carp','Barbel',
+  'Yellowfish','Largemouth Yellowfish','Smallmouth Yellowfish','Clanwilliam Yellowfish','Scaly Yellowfish',
+  'Large-scale Yellowfish','KwaZulu-Natal Yellowfish','Papermouth','Clanwilliam Sawfin','Berg-Breede River Whitefish',
+  'Bass','Largemouth Bass','Smallmouth Bass','Spotted Bass','Bluegill Sunfish',
+  'Tilapia','Mozambique Tilapia','Banded Tilapia','Redbreast Tilapia','Black Tilapia','Nile Tilapia','Blue Tilapia','Threespot Tilapia','Canary Kurper',
+  'Koi','Mudfish','Moggel','Orange River Mudfish','Rednose Labeo','Tugela Labeo','Silver Labeo','Purple Labeo','Leaden Labeo','Clanwilliam Sandfish',
+  'Eel','Longfin Eel','Shortfin Eel','Giant Mottled Eel',
+  'Tigerfish','African Pike','Rainbow Trout','Brown Trout','Eastern Cape Rocky',
   'Tench','Bream','Roach','Rudd','Perch','Pike','Crucian Carp','Catfish'
 ];
 const DEFAULT_TROPHY_SPECIES = ['Carp','Mirror Carp','Grass Carp','Barbel','Largemouth Yellowfish'];
@@ -3379,10 +3391,28 @@ const DEFAULT_TROPHY_SPECIES = ['Carp','Mirror Carp','Grass Carp','Barbel','Larg
 // rather than one being a subset of the other.
 const SPECIES_BY_COUNTRY = {
   'South Africa': [
-    {v:'Carp', l:'Common Carp'}, {v:'Mirror Carp', l:'Mirror Carp'}, {v:'Grass Carp', l:'Grass Carp'},
-    {v:'Bass', l:'Bass'}, {v:'Barbel', l:'Barbel (Catfish)'}, {v:'Tilapia', l:'Tilapia (Kurper)'},
-    {v:'Yellowfish', l:'Yellowfish'},
-    {v:'Mudfish', l:'Mudfish'}, {v:'Koi', l:'Koi'}, {v:'Eel', l:'Eel'}
+    {v:'Carp', l:'Common Carp'}, {v:'Mirror Carp', l:'Mirror Carp'}, {v:'Leather Carp', l:'Leather Carp'},
+    {v:'Grass Carp', l:'Grass Carp'}, {v:'Koi', l:'Koi'},
+    {v:'Bass', l:'Bass (unsure which)'}, {v:'Largemouth Bass', l:'Largemouth Bass'}, {v:'Smallmouth Bass', l:'Smallmouth Bass'},
+    {v:'Spotted Bass', l:'Spotted Bass'}, {v:'Bluegill Sunfish', l:'Bluegill Sunfish'},
+    {v:'Barbel', l:'Barbel (Catfish)'},
+    {v:'Tilapia', l:'Tilapia (unsure which)'}, {v:'Mozambique Tilapia', l:'Mozambique Tilapia (Kurper)'},
+    {v:'Banded Tilapia', l:'Banded Tilapia'}, {v:'Redbreast Tilapia', l:'Redbreast Tilapia'}, {v:'Black Tilapia', l:'Black Tilapia'},
+    {v:'Nile Tilapia', l:'Nile Tilapia'}, {v:'Blue Tilapia', l:'Blue Tilapia'}, {v:'Threespot Tilapia', l:'Threespot Tilapia'},
+    {v:'Canary Kurper', l:'Canary Kurper'},
+    {v:'Yellowfish', l:'Yellowfish (unsure which)'}, {v:'Largemouth Yellowfish', l:'Largemouth Yellowfish'},
+    {v:'Smallmouth Yellowfish', l:'Smallmouth Yellowfish'}, {v:'Clanwilliam Yellowfish', l:'Clanwilliam Yellowfish'},
+    {v:'Scaly Yellowfish', l:'Scaly Yellowfish'}, {v:'Large-scale Yellowfish', l:'Large-scale Yellowfish'},
+    {v:'KwaZulu-Natal Yellowfish', l:'KwaZulu-Natal Yellowfish'}, {v:'Papermouth', l:'Papermouth'},
+    {v:'Clanwilliam Sawfin', l:'Clanwilliam Sawfin'}, {v:'Berg-Breede River Whitefish', l:'Berg-Breede River Whitefish'},
+    {v:'Mudfish', l:'Mudfish (unsure which)'}, {v:'Moggel', l:'Moggel'}, {v:'Orange River Mudfish', l:'Orange River Mudfish'},
+    {v:'Rednose Labeo', l:'Rednose Labeo'}, {v:'Tugela Labeo', l:'Tugela Labeo'}, {v:'Silver Labeo', l:'Silver Labeo'},
+    {v:'Purple Labeo', l:'Purple Labeo'}, {v:'Leaden Labeo', l:'Leaden Labeo'}, {v:'Clanwilliam Sandfish', l:'Clanwilliam Sandfish'},
+    {v:'Eel', l:'Eel (unsure which)'}, {v:'Longfin Eel', l:'Longfin Eel'}, {v:'Shortfin Eel', l:'Shortfin Eel'},
+    {v:'Giant Mottled Eel', l:'Giant Mottled Eel'},
+    {v:'Tigerfish', l:'Tigerfish'}, {v:'African Pike', l:'African Pike'},
+    {v:'Rainbow Trout', l:'Rainbow Trout'}, {v:'Brown Trout', l:'Brown Trout'},
+    {v:'Eastern Cape Rocky', l:'Eastern Cape Rocky'}
   ],
   'United Kingdom': [
     {v:'Carp', l:'Common Carp'}, {v:'Mirror Carp', l:'Mirror Carp'}, {v:'Grass Carp', l:'Grass Carp'},
