@@ -1320,6 +1320,14 @@
               <input type="text" maxlength="100" id="signup-name" placeholder="Sultan of Sluis, Bait Baron, Chief Groundbait Officer... your call" autocomplete="pk-field-2" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
             </div>
             <div class="field">
+              <label>First name</label>
+              <input type="text" maxlength="60" id="signup-first-name" placeholder="First name" autocomplete="given-name">
+            </div>
+            <div class="field">
+              <label>Last name</label>
+              <input type="text" maxlength="60" id="signup-last-name" placeholder="Last name" autocomplete="family-name">
+            </div>
+            <div class="field">
               <label>Country</label>
               <select id="signup-country"></select>
             </div>
@@ -2255,6 +2263,23 @@
   </div>
 </div>
 <button type="button" id="desk-return"><i class="ti ti-device-desktop" aria-hidden="true"></i>Switch to desktop view</button>
+
+<dialog id="complete-profile-modal" aria-label="Complete your profile">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">Finish setting up your profile</h3>
+    <p class="pc-line muted" style="margin:0 0 14px;">We need your first and last name before you can keep using PK Fishing. This only takes a second.</p>
+    <div class="field">
+      <label>First name</label>
+      <input type="text" maxlength="60" id="complete-profile-first-name" placeholder="First name" autocomplete="given-name">
+    </div>
+    <div class="field">
+      <label>Last name</label>
+      <input type="text" maxlength="60" id="complete-profile-last-name" placeholder="Last name" autocomplete="family-name">
+    </div>
+    <button class="primary-btn" id="complete-profile-save">Save and continue</button>
+    <div class="status" id="complete-profile-status"></div>
+  </div>
+</dialog>
 
 <dialog id="confirm-modal" closedby="any" aria-label="Confirm catch details">
   <div class="modal-card">
@@ -5584,6 +5609,8 @@ wirePasswordToggle('reset-password-confirm', 'reset-password-confirm-toggle');
 
 document.getElementById('signup-btn').addEventListener('click', async ()=>{
   const name = document.getElementById('signup-name').value.trim();
+  const firstName = document.getElementById('signup-first-name').value.trim();
+  const lastName = document.getElementById('signup-last-name').value.trim();
   const country = document.getElementById('signup-country').value;
   const rods = 1; // rods are chosen per-session on the Timers tab now
   const email = document.getElementById('signup-email').value.trim();
@@ -5591,6 +5618,8 @@ document.getElementById('signup-btn').addEventListener('click', async ()=>{
   const st = document.getElementById('signup-status');
 
   if(!name){ st.textContent = 'Enter a name.'; return; }
+  if(!firstName){ st.textContent = 'Enter your first name.'; return; }
+  if(!lastName){ st.textContent = 'Enter your last name.'; return; }
   if(!country){ st.textContent = 'Select your country.'; return; }
   if(!email || !password){ st.textContent = 'Enter an email and password.'; return; }
   const pwProblem = passwordProblem(password);
@@ -5617,17 +5646,17 @@ document.getElementById('signup-btn').addEventListener('click', async ()=>{
     let id;
     if(matchId){
       id = matchId;
-      await sbPatch('fishermen', 'id=eq.'+id, {user_id: authData.user.id, country});
+      await sbPatch('fishermen', 'id=eq.'+id, {user_id: authData.user.id, country, first_name: firstName, last_name: lastName});
       const p = people.find(x=>x.id===id);
-      if(p){ p.user_id = authData.user.id; p.country = country; }
+      if(p){ p.user_id = authData.user.id; p.country = country; p.first_name = firstName; p.last_name = lastName; }
       st.textContent = 'Account created — linked to your existing profile!';
     }else{
       id = uid();
-      await insertFisherman(id, name, '', rods, '', email, authData.user.id);
+      await insertFisherman(id, name, '', rods, '', email, authData.user.id, firstName, lastName);
       await sbPatch('fishermen', 'id=eq.'+id, {country});
       people.push({
         id, name, dam:'', rods, competition:'', email, country,
-        user_id: authData.user.id
+        user_id: authData.user.id, first_name: firstName, last_name: lastName
       });
       st.textContent = 'Account created!';
     }
@@ -8498,8 +8527,8 @@ await loadTackleCategoryOptions();
   }
 });
 
-async function insertFisherman(id,name,dam,rods,competition,email,userId){
-  await sbPost('fishermen', {id,name,dam,rods,competition,email: email || null, user_id: userId || null});
+async function insertFisherman(id,name,dam,rods,competition,email,userId,firstName,lastName){
+  await sbPost('fishermen', {id,name,dam,rods,competition,email: email || null, user_id: userId || null, first_name: firstName || null, last_name: lastName || null});
   const rows = RODS.map(r=>({fisherman_id:id, rod:r, running:false, start_ts:null, accumulated_ms:0, bom:'', hook1_note:'', hook2_note:'', hook3_note:'', identifier:'', dot_color:'#C1440E', rig:'', hook_count:2}));
   await sbPost('rod_state', rows);
 }
@@ -8601,7 +8630,7 @@ async function loadPerson(id){
     const catches = catchRows.map(mapCatchRow);
     clearDbError();
     return {
-      name:f.name, dam:f.dam, competition:f.competition||'', rods:normalizeRodsCount(f.rods), timers, notes, catches,
+      name:f.name, firstName:f.first_name||'', lastName:f.last_name||'', dam:f.dam, competition:f.competition||'', rods:normalizeRodsCount(f.rods), timers, notes, catches,
       pbCarpWeight:f.pb_carp_weight||null, pbCarpPhoto:f.pb_carp_photo||null,
       pbBarbelWeight:f.pb_barbel_weight||null, pbBarbelPhoto:f.pb_barbel_photo||null,
       // The account-wide rod alert default (Profile -> Notifications), shown
@@ -16907,7 +16936,45 @@ async function setActivePerson(id){
   currentPerson = await loadPerson(id);
   document.getElementById('angler-select').value = id;
   renderAll();
+  checkProfileCompletion();
 }
+
+// Accounts created before first/last name were required (or linked in some
+// other way that skipped it) get stopped here until they fill it in - a
+// modal with no closedby, so Escape/outside-click can't skip it.
+function checkProfileCompletion(){
+  if(!currentPerson) return;
+  const modal = document.getElementById('complete-profile-modal');
+  if(currentPerson.firstName && currentPerson.lastName){
+    if(modal.open) modal.close();
+    return;
+  }
+  document.getElementById('complete-profile-first-name').value = currentPerson.firstName || '';
+  document.getElementById('complete-profile-last-name').value = currentPerson.lastName || '';
+  document.getElementById('complete-profile-status').textContent = '';
+  if(!modal.open) modal.showModal();
+}
+
+document.getElementById('complete-profile-save').addEventListener('click', async ()=>{
+  const firstName = document.getElementById('complete-profile-first-name').value.trim();
+  const lastName = document.getElementById('complete-profile-last-name').value.trim();
+  const st = document.getElementById('complete-profile-status');
+  if(!firstName){ st.textContent = 'Enter your first name.'; return; }
+  if(!lastName){ st.textContent = 'Enter your last name.'; return; }
+  if(!currentPersonId){ st.textContent = 'No active profile - try signing in again.'; return; }
+  st.textContent = 'Saving...';
+  try{
+    await sbPatch('fishermen', 'id=eq.'+currentPersonId, {first_name: firstName, last_name: lastName});
+    currentPerson.firstName = firstName;
+    currentPerson.lastName = lastName;
+    const p = people.find(x=>x.id===currentPersonId);
+    if(p){ p.first_name = firstName; p.last_name = lastName; }
+    document.getElementById('complete-profile-modal').close();
+  }catch(e){
+    console.error(e);
+    st.textContent = e.message || 'Could not save - try again.';
+  }
+});
 
 function renderAll(){
   buildRodCards();
