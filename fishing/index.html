@@ -1467,10 +1467,13 @@
         <h2>Log a past catch</h2>
         <div id="past-catch-body">
         <p class="pc-line muted">For fish you caught before using the app. These count toward your Reel Records, personal bests and insights.</p>
+        <div id="past-catch-context" style="margin-bottom:14px;"></div>
         <div class="row2">
           <div class="field">
             <label>Species</label>
-            <select id="past-catch-species"></select>
+            <select id="past-catch-species" class="catch-type" data-rod="past" style="display:none;"></select>
+            <div class="catch-type-buttons" data-rod="past" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+            <input type="text" maxlength="100" class="catch-type-other" data-rod="past" placeholder="Type of fish" style="display:none;margin-top:8px;" autocomplete="pk-field-28" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
           </div>
           <div class="field">
             <label>Weight <span class="weight-unit-label">(kg)</span></label>
@@ -2298,7 +2301,18 @@
     <div class="field">
       <input type="text" id="species-picker-search" placeholder="Search all species..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     </div>
-    <div id="species-picker-groups" style="text-align:left;max-height:50vh;overflow-y:auto;margin-top:12px;"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 2px;flex-wrap:wrap;">
+      <span class="pc-line muted" id="species-picker-province-label" style="margin:0;"></span>
+      <button type="button" class="mini-btn" id="species-picker-showall-btn" style="padding:5px 10px;min-height:auto;display:none;"></button>
+    </div>
+    <div id="species-picker-groups" style="text-align:left;max-height:40vh;overflow-y:auto;margin-top:8px;"></div>
+    <div class="field" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px;">
+      <label>Can't find it? Type it in</label>
+      <div style="display:flex;gap:8px;">
+        <input type="text" maxlength="100" id="species-picker-custom" placeholder="Species name" style="flex:1;" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <button type="button" class="mini-btn" id="species-picker-custom-use">Use this</button>
+      </div>
+    </div>
   </div>
 </dialog>
 
@@ -3480,25 +3494,141 @@ const SALTWATER_SPECIES_BY_COUNTRY = {
 };
 
 // Grouped the same two ways (fresh/salt) for the "Other species" expanded
-// picker's categories and search — same v-values as the flat lists above,
-// so a pick here always matches a real <option> on the catch-type select.
+// picker's categories, search and province filtering — same n-values as the
+// flat lists above, so a pick here always matches a real <option> on the
+// catch-type select. `p` is the provinces a species is actually confirmed
+// in (see the "South African Angling Species" doc); `all:true` marks the
+// handful that are genuinely stocked/found nationwide.
 const SPECIES_GROUPS = {
   fresh: [
-    {name:'Carp & Mudfish', species:['Carp','Mirror Carp','Leather Carp','Grass Carp','Koi','Moggel','Orange River Mudfish','Rednose Labeo','Tugela Labeo','Silver Labeo','Purple Labeo','Leaden Labeo','Clanwilliam Sandfish']},
-    {name:'Yellowfish', species:['Largemouth Yellowfish','Smallmouth Yellowfish','Clanwilliam Yellowfish','Scaly Yellowfish','Large-scale Yellowfish','KwaZulu-Natal Yellowfish','Papermouth','Clanwilliam Sawfin','Berg-Breede River Whitefish']},
-    {name:'Bass & Sunfish', species:['Largemouth Bass','Smallmouth Bass','Spotted Bass','Bluegill Sunfish']},
-    {name:'Tilapia / Kurper', species:['Mozambique Tilapia','Banded Tilapia','Redbreast Tilapia','Black Tilapia','Nile Tilapia','Blue Tilapia','Threespot Tilapia','Canary Kurper']},
-    {name:'Catfish & Eels', species:['Barbel','Longfin Eel','Shortfin Eel','Giant Mottled Eel']},
-    {name:'Big Hunting Fish', species:['Tigerfish','African Pike']},
-    {name:'Trout', species:['Rainbow Trout','Brown Trout']},
-    {name:'Cape Endemics', species:['Eastern Cape Rocky']}
+    {name:'Carp & Mudfish', species:[
+      {n:'Carp', all:true}, {n:'Mirror Carp', all:true}, {n:'Leather Carp', all:true},
+      {n:'Grass Carp', p:['KwaZulu-Natal','Gauteng','Mpumalanga']}, {n:'Koi', all:true},
+      {n:'Moggel', p:['Free State','Gauteng','Northern Cape','North West','Western Cape','Eastern Cape','Mpumalanga']},
+      {n:'Orange River Mudfish', p:['Free State','Gauteng','Northern Cape','North West']},
+      {n:'Rednose Labeo', p:['Free State','Gauteng','Northern Cape','North West']},
+      {n:'Tugela Labeo', p:['KwaZulu-Natal']},
+      {n:'Silver Labeo', p:['Limpopo','Mpumalanga']},
+      {n:'Purple Labeo', p:['KwaZulu-Natal','Mpumalanga']},
+      {n:'Leaden Labeo', p:['KwaZulu-Natal']},
+      {n:'Clanwilliam Sandfish', p:['Western Cape']}
+    ]},
+    {name:'Yellowfish', species:[
+      {n:'Largemouth Yellowfish', p:['Free State','Gauteng','Northern Cape','North West']},
+      {n:'Smallmouth Yellowfish', p:['Free State','Gauteng','Northern Cape','North West','Eastern Cape','KwaZulu-Natal']},
+      {n:'Clanwilliam Yellowfish', p:['Western Cape']},
+      {n:'Scaly Yellowfish', p:['Mpumalanga','Limpopo','KwaZulu-Natal']},
+      {n:'Large-scale Yellowfish', p:['Limpopo','Mpumalanga','KwaZulu-Natal']},
+      {n:'KwaZulu-Natal Yellowfish', p:['KwaZulu-Natal']},
+      {n:'Papermouth', p:['Limpopo','Mpumalanga']},
+      {n:'Clanwilliam Sawfin', p:['Western Cape']},
+      {n:'Berg-Breede River Whitefish', p:['Western Cape']}
+    ]},
+    {name:'Bass & Sunfish', species:[
+      {n:'Largemouth Bass', p:['Western Cape','Eastern Cape','KwaZulu-Natal','North West','Limpopo','Gauteng','Mpumalanga','Free State']},
+      {n:'Smallmouth Bass', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga']},
+      {n:'Spotted Bass', p:['Mpumalanga','Western Cape']},
+      {n:'Bluegill Sunfish', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga','Free State']}
+    ]},
+    {name:'Tilapia / Kurper', species:[
+      {n:'Mozambique Tilapia', p:['Limpopo','Mpumalanga','KwaZulu-Natal','Gauteng','North West','Eastern Cape']},
+      {n:'Banded Tilapia', p:['Limpopo','Mpumalanga','Gauteng','North West','KwaZulu-Natal','Free State','Northern Cape','Western Cape']},
+      {n:'Redbreast Tilapia', p:['Limpopo','Mpumalanga','KwaZulu-Natal']},
+      {n:'Black Tilapia', p:['KwaZulu-Natal']},
+      {n:'Nile Tilapia', p:['Limpopo','Western Cape','KwaZulu-Natal']},
+      {n:'Blue Tilapia', p:['Limpopo']},
+      {n:'Threespot Tilapia', p:['Limpopo']},
+      {n:'Canary Kurper', p:['Limpopo']}
+    ]},
+    {name:'Catfish & Eels', species:[
+      {n:'Barbel', all:true},
+      {n:'Longfin Eel', p:['KwaZulu-Natal','Eastern Cape','Western Cape']},
+      {n:'Shortfin Eel', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Giant Mottled Eel', p:['KwaZulu-Natal','Eastern Cape']}
+    ]},
+    {name:'Big Hunting Fish', species:[
+      {n:'Tigerfish', p:['KwaZulu-Natal','Limpopo','Mpumalanga']},
+      {n:'African Pike', p:['Limpopo','KwaZulu-Natal','Mpumalanga']}
+    ]},
+    {name:'Trout', species:[
+      {n:'Rainbow Trout', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga','Free State','Limpopo']},
+      {n:'Brown Trout', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga']}
+    ]},
+    {name:'Cape Endemics', species:[{n:'Eastern Cape Rocky', p:['Eastern Cape']}]}
   ],
   salt: [
-    {name:'Shore & Estuary', species:['Galjoen','Elf / Shad','Dusky Kob','Squaretail Kob','Spotted Grunter','Garrick','Blacktail','Oxeye Tarpon','Geelbek','River Snapper','Karanteen','Cape Stumpnose','Natal Stumpnose']},
-    {name:'Rock & Reef', species:['White Steenbras','West Coast Steenbras','Red Steenbras','White Musselcracker','Black Musselcracker','Red Roman','Red Stumpnose','Santer','Slinger','Dageraad','Hottentot','Blue Hottentot','Carpenter','Bronze Bream','Zebra']},
-    {name:'Pelagic & Gamefish', species:['Cape Snoek','Yellowtail','King Mackerel','Queen Mackerel','Barracuda','Wahoo','Dorado','Yellowfin Tuna','Bigeye Tuna','Bluefin Tuna','Longfin Tuna','Skipjack Tuna','Bonito','Sailfish','Black Marlin','Blue Marlin']},
-    {name:'KZN Reef & Kingfish', species:['Giant Trevally','Bludger','Yellowspotted Kingfish','Bluefin Kingfish','Brassy Kingfish','Queenfish','Potato Bass','Rock Cod','Scotsman','Englishman','Javelin Grunter','Panga']},
-    {name:'Sharks & Rays', species:['Ragged-tooth Shark','Spotted Gully Shark','Leopard Catshark','Striped Catshark','Bronze Whaler','Bull Shark']}
+    {name:'Shore & Estuary', species:[
+      {n:'Galjoen', p:['Western Cape','Eastern Cape']},
+      {n:'Elf / Shad', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Dusky Kob', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Squaretail Kob', p:['Eastern Cape','KwaZulu-Natal']},
+      {n:'Geelbek', p:['Western Cape','Eastern Cape']},
+      {n:'Spotted Grunter', p:['Eastern Cape','KwaZulu-Natal']},
+      {n:'Garrick', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'River Snapper', p:['Eastern Cape','KwaZulu-Natal']},
+      {n:'Blacktail', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Karanteen', p:['Western Cape','Eastern Cape']},
+      {n:'Cape Stumpnose', p:['Western Cape','Eastern Cape']},
+      {n:'Natal Stumpnose', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Oxeye Tarpon', p:['KwaZulu-Natal']}
+    ]},
+    {name:'Rock & Reef', species:[
+      {n:'White Steenbras', p:['Northern Cape','Western Cape','Eastern Cape']},
+      {n:'West Coast Steenbras', p:['Western Cape','Northern Cape']},
+      {n:'Red Steenbras', p:['Western Cape','Eastern Cape']},
+      {n:'White Musselcracker', p:['Western Cape','Eastern Cape']},
+      {n:'Black Musselcracker', p:['Western Cape','Eastern Cape']},
+      {n:'Red Roman', p:['Western Cape','Eastern Cape']},
+      {n:'Red Stumpnose', p:['Western Cape','Eastern Cape']},
+      {n:'Santer', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Slinger', p:['Western Cape','Eastern Cape']},
+      {n:'Dageraad', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Hottentot', p:['Western Cape']},
+      {n:'Blue Hottentot', p:['Western Cape']},
+      {n:'Carpenter', p:['Western Cape','Eastern Cape']},
+      {n:'Bronze Bream', p:['Eastern Cape','KwaZulu-Natal']},
+      {n:'Zebra', p:['Western Cape','Eastern Cape']}
+    ]},
+    {name:'Pelagic & Gamefish', species:[
+      {n:'Cape Snoek', p:['Western Cape','Northern Cape']},
+      {n:'Yellowtail', p:['Western Cape','Eastern Cape']},
+      {n:'King Mackerel', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Queen Mackerel', p:['KwaZulu-Natal']},
+      {n:'Barracuda', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Wahoo', p:['KwaZulu-Natal']},
+      {n:'Dorado', p:['KwaZulu-Natal','Eastern Cape','Western Cape']},
+      {n:'Yellowfin Tuna', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Bigeye Tuna', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Bluefin Tuna', p:['Western Cape']},
+      {n:'Longfin Tuna', p:['Western Cape','Eastern Cape']},
+      {n:'Skipjack Tuna', p:['KwaZulu-Natal','Eastern Cape','Western Cape']},
+      {n:'Bonito', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Sailfish', p:['KwaZulu-Natal']},
+      {n:'Black Marlin', p:['KwaZulu-Natal']},
+      {n:'Blue Marlin', p:['KwaZulu-Natal','Western Cape']}
+    ]},
+    {name:'KZN Reef & Kingfish', species:[
+      {n:'Giant Trevally', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Bludger', p:['KwaZulu-Natal']},
+      {n:'Yellowspotted Kingfish', p:['KwaZulu-Natal']},
+      {n:'Bluefin Kingfish', p:['KwaZulu-Natal']},
+      {n:'Brassy Kingfish', p:['KwaZulu-Natal']},
+      {n:'Queenfish', p:['KwaZulu-Natal']},
+      {n:'Potato Bass', p:['KwaZulu-Natal']},
+      {n:'Rock Cod', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Scotsman', p:['KwaZulu-Natal','Eastern Cape']},
+      {n:'Englishman', p:['KwaZulu-Natal']},
+      {n:'Javelin Grunter', p:['KwaZulu-Natal']},
+      {n:'Panga', p:['KwaZulu-Natal','Eastern Cape']}
+    ]},
+    {name:'Sharks & Rays', species:[
+      {n:'Ragged-tooth Shark', p:['Eastern Cape','KwaZulu-Natal']},
+      {n:'Spotted Gully Shark', p:['Western Cape','Eastern Cape']},
+      {n:'Leopard Catshark', p:['Western Cape','Eastern Cape']},
+      {n:'Striped Catshark', p:['Western Cape','Eastern Cape']},
+      {n:'Bronze Whaler', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Bull Shark', p:['Western Cape','Eastern Cape','KwaZulu-Natal']}
+    ]}
   ]
 };
 // Reverse lookup built once from the groups above — given a species name,
@@ -3507,8 +3637,35 @@ const SPECIES_GROUPS = {
 // Reel Records itself stays unfiltered everywhere else.
 const SPECIES_WATER_TYPE = {};
 Object.keys(SPECIES_GROUPS).forEach(water=>{
-  SPECIES_GROUPS[water].forEach(g=> g.species.forEach(sp=>{ SPECIES_WATER_TYPE[sp] = water; }));
+  SPECIES_GROUPS[water].forEach(g=> g.species.forEach(sp=>{ SPECIES_WATER_TYPE[sp.n] = water; }));
 });
+
+const PROVINCE_NAMES = ['Western Cape','Eastern Cape','Northern Cape','Free State','KwaZulu-Natal','North West','Gauteng','Mpumalanga','Limpopo'];
+const COASTAL_PROVINCES = ['Western Cape','Eastern Cape','KwaZulu-Natal','Northern Cape'];
+
+// Shown as the quick-pick row only when an angler has no Reel Records yet
+// for the current water type - the same idea as today's single national
+// DEFAULT_TROPHY_SPECIES, just localised. A judgment call, not a sourced
+// fact like the species tables above (see the doc).
+const PROVINCE_DEFAULT_SPECIES = {
+  fresh: {
+    'Gauteng': ['Carp','Largemouth Bass','Largemouth Yellowfish','Barbel','Mozambique Tilapia'],
+    'Free State': ['Carp','Largemouth Yellowfish','Smallmouth Yellowfish','Barbel','Moggel'],
+    'Northern Cape': ['Largemouth Yellowfish','Smallmouth Yellowfish','Carp','Barbel','Orange River Mudfish'],
+    'North West': ['Carp','Largemouth Bass','Largemouth Yellowfish','Barbel','Mozambique Tilapia'],
+    'Mpumalanga': ['Largemouth Bass','Scaly Yellowfish','Carp','Mozambique Tilapia','Rainbow Trout'],
+    'Limpopo': ['Tigerfish','Large-scale Yellowfish','Barbel','Mozambique Tilapia','Largemouth Bass'],
+    'KwaZulu-Natal': ['Largemouth Bass','Tigerfish','KwaZulu-Natal Yellowfish','Carp','Scaly Yellowfish'],
+    'Eastern Cape': ['Carp','Largemouth Bass','Smallmouth Yellowfish','Barbel','Rainbow Trout'],
+    'Western Cape': ['Carp','Largemouth Bass','Smallmouth Bass','Clanwilliam Yellowfish','Rainbow Trout']
+  },
+  salt: {
+    'Western Cape': ['Galjoen','Elf / Shad','Dusky Kob','Yellowtail','Red Roman'],
+    'Eastern Cape': ['Galjoen','Elf / Shad','Dusky Kob','Garrick','Spotted Grunter'],
+    'KwaZulu-Natal': ['Dusky Kob','Garrick','Spotted Grunter','Elf / Shad','King Mackerel'],
+    'Northern Cape': ['Galjoen','Cape Snoek','West Coast Steenbras','Dusky Kob']
+  }
+};
 
 // This app's home base — used for anyone whose country isn't in the map
 // above yet, rather than showing them nothing
@@ -3664,6 +3821,12 @@ let currentWaterType = (function(){
   try{ return localStorage.getItem('pk_fishing_water_type') === 'salt' ? 'salt' : 'fresh'; }
   catch(e){ return 'fresh'; }
 })();
+// Which province the species picker narrows to - detected (see
+// resolveProvinceIfNeeded) or manually chosen, null until either happens.
+// Never persisted: decided live each time there's something to decide it
+// from, same reasoning as currentWaterType above.
+let currentProvince = null;
+let provinceResolvedForKey = null;
 // Parallel to pendingPhotos[rod] - "fish" or "scale" per photo, same index
 let pendingPhotoLabels = {};
 // undefined = follow the auto rule (expanded while idle, collapsed once
@@ -5476,14 +5639,28 @@ function renderAccountArea(){
     if(detailsCard) detailsCard.style.display = 'block';
     if(pastCatchCard){
       pastCatchCard.style.display = 'block';
-      // Offer the same species this angler has chosen for Reel Records
-      const speciesSel = document.getElementById('past-catch-species');
-      if(speciesSel && !speciesSel.options.length){
+      const contextEl = document.getElementById('past-catch-context');
+      if(contextEl){
         const me = people.find(x=>x.user_id === session.user.id);
-        const list = getTrophySpeciesFor(me);
-        speciesSel.innerHTML = '<option value="">Select species</option>' +
-          list.map(s=>`<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+        contextEl.innerHTML = contextControlsHtml('past', me);
+        // Rebuilt fresh here each call, so scoped wiring (not a one-time
+        // global listener) is the right call, same reasoning as rod-cards.
+        contextEl.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
+          btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
+        });
+        contextEl.querySelectorAll('.province-change-btn').forEach(btn=>{
+          btn.addEventListener('click', ()=>{
+            const row = document.querySelector('.province-row[data-ctx="'+btn.dataset.ctx+'"]');
+            if(!row) return;
+            const show = row.style.display === 'none';
+            renderProvinceRow(btn.dataset.ctx);
+            row.style.display = show ? 'flex' : 'none';
+          });
+        });
       }
+      // Don't rely on buildRodCards having already run this session for
+      // this - make sure the select/buttons are populated right now too.
+      refreshCatchTypeOptionsForWater();
     }
     if(dangerCard) dangerCard.style.display = 'block';
     if(exportCsvCard){
@@ -9031,26 +9208,91 @@ function rodCardHtml(r){
     </section>`;
 }
 
-// Only South Africa has a saltwater list today, so the toggle only shows
-// up for anglers whose country actually has one to switch to.
-function waterToggleHtml(person){
+// Shared by the rod-cards panel and the "Log a past catch" card - both need
+// the same water-type toggle and province line, just in different places on
+// the page, so one generator keeps them in sync instead of duplicating markup.
+// `ctx` tags which instance this is ('rod' | 'past') purely so a click on its
+// "Change" button knows which province-row element to open.
+function contextControlsHtml(ctx, person){
   const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
-  if(!SALTWATER_SPECIES_BY_COUNTRY[country]) return '';
+  const hasSalt = !!SALTWATER_SPECIES_BY_COUNTRY[country];
+  const provinceLabel = currentProvince || 'Not set — tap Change';
   return `
-    <section class="card" id="water-type-card">
-      <p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>
-      <div class="catch-toggle" id="water-type-toggle">
-        <button type="button" class="sel-yes${currentWaterType==='fresh' ? ' active' : ''}" data-water="fresh">Freshwater</button>
-        <button type="button" class="sel-no${currentWaterType==='salt' ? ' active' : ''}" data-water="salt">Saltwater</button>
-      </div>
-    </section>`;
+    ${hasSalt ? `
+    <div class="catch-toggle water-type-toggle">
+      <button type="button" class="water-type-toggle-btn sel-yes${currentWaterType==='fresh' ? ' active' : ''}" data-water="fresh">Freshwater</button>
+      <button type="button" class="water-type-toggle-btn sel-no${currentWaterType==='salt' ? ' active' : ''}" data-water="salt">Saltwater</button>
+    </div>` : ''}
+    <div style="display:flex;align-items:center;gap:8px;margin-top:${hasSalt ? '10px' : '0'};flex-wrap:wrap;">
+      <span class="pc-line muted context-province-label" style="margin:0;">📍 ${escapeHtml(provinceLabel)}</span>
+      <button type="button" class="mini-btn province-change-btn" data-ctx="${ctx}" style="padding:5px 10px;min-height:auto;">Change</button>
+    </div>
+    <div class="province-row" data-ctx="${ctx}" style="display:none;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>`;
+}
+
+// Fills in a province-row (the chip list under "Change") for one context -
+// coastal provinces only while fishing saltwater, all 9 for freshwater.
+function renderProvinceRow(ctx){
+  const row = document.querySelector('.province-row[data-ctx="'+ctx+'"]');
+  if(!row) return;
+  const list = currentWaterType === 'salt' ? COASTAL_PROVINCES : PROVINCE_NAMES;
+  row.innerHTML = list.map(name=>
+    `<button type="button" class="mini-btn province-chip" data-province="${escapeHtml(name)}" style="${currentProvince===name ? 'background:var(--dam);color:#fff;border-color:var(--dam);' : ''}">${escapeHtml(name)}</button>`
+  ).join('');
+  row.querySelectorAll('.province-chip').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      currentProvince = btn.dataset.province;
+      row.style.display = 'none';
+      onContextChanged();
+    });
+  });
+}
+
+// Keeps every toggle, province line and species picker in sync wherever
+// they appear on the page, whenever water type or province changes.
+function updateWaterToggleButtonStates(){
+  document.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
+    btn.classList.toggle('active', btn.dataset.water === currentWaterType);
+  });
+}
+function updateProvinceDisplays(){
+  document.querySelectorAll('.context-province-label').forEach(el=>{
+    el.textContent = '📍 ' + (currentProvince || 'Not set — tap Change');
+  });
+}
+function onContextChanged(){
+  updateWaterToggleButtonStates();
+  updateProvinceDisplays();
+  refreshCatchTypeOptionsForWater();
+}
+
+// One water type for the whole app, shared by the rod-cards panel and the
+// past-catch card - you're not fishing both at once, so there's no reason
+// for them to disagree. buildRodCards covers the rod-card side (its toggle
+// is rebuilt fresh) and refreshes every .catch-type select globally; the
+// two lines after it fix up the past-catch card's own static elements,
+// which buildRodCards doesn't touch.
+function setGlobalWaterType(type){
+  const next = type === 'salt' ? 'salt' : 'fresh';
+  if(next === currentWaterType) return;
+  currentWaterType = next;
+  try{ localStorage.setItem('pk_fishing_water_type', currentWaterType); }catch(e){}
+  buildRodCards();
+  updateWaterToggleButtonStates();
+  renderProvinceRow('past');
 }
 
 function buildRodCards(){
   const el = document.getElementById('rod-cards');
   const person = people.find(p=>p.id===currentPersonId);
-  el.innerHTML = waterToggleHtml(person) + '<div class="empty" id="no-fisherman-empty">Could not find your angler profile — try signing out and back in from the Profile tab.</div>' + RODS.map(rodCardHtml).join('');
+  el.innerHTML = '<section class="card" id="water-type-card">'
+    + '<p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>'
+    + contextControlsHtml('rod', person)
+    + '</section>'
+    + '<div class="empty" id="no-fisherman-empty">Could not find your angler profile — try signing out and back in from the Profile tab.</div>'
+    + RODS.map(rodCardHtml).join('');
   attachRodCardHandlers();
+  resolveProvinceIfNeeded();
 }
 
 // ---------- Recast confirmation ----------
@@ -9314,7 +9556,15 @@ function renderCatchTypeButtons(rod){
   if(!sel || !wrap) return;
   const person = people.find(p=>p.id===currentPersonId);
   const trophy = person ? getTrophySpeciesFor(person) : [];
-  const quick = trophy.filter(sp => (SPECIES_WATER_TYPE[sp] || 'fresh') === currentWaterType);
+  let quick = trophy.filter(sp => (SPECIES_WATER_TYPE[sp] || 'fresh') === currentWaterType);
+  // Nothing of this water type in Reel Records yet (new angler, or their
+  // first time logging saltwater/freshwater) - fall back to a small
+  // province-aware starter set instead of an empty row. Purely a display
+  // default: it's never written to trophy_species itself.
+  if(!quick.length && currentProvince){
+    const defaults = PROVINCE_DEFAULT_SPECIES[currentWaterType];
+    quick = (defaults && defaults[currentProvince]) || [];
+  }
   wrap.innerHTML = quick.map(v=>{
     const opt = [...sel.options].find(o=>o.value===v);
     return `<button type="button" class="mini-btn catch-type-btn" data-value="${escapeHtml(v)}"
@@ -9347,19 +9597,38 @@ function refreshCatchTypeOptionsForWater(){
 }
 
 // ---------- "Other species" expanded picker ----------
-// Opened from the "+ Other species" button rendered above. Grouped and
-// searchable so the full ~45/~55-species list (see SPECIES_GROUPS) stays
-// usable instead of being dumped flat into one dropdown or one giant row
-// of buttons.
+// Opened from the "+ Other species" button rendered above. Grouped,
+// searchable and province-filtered so the full ~45/~55-species list (see
+// SPECIES_GROUPS) stays usable instead of being dumped flat into one
+// dropdown or one giant row of buttons.
 let speciesPickerRod = null;
+let speciesPickerShowAll = false;
 
 function openSpeciesPicker(rod){
   speciesPickerRod = rod;
+  speciesPickerShowAll = false;
   const searchEl = document.getElementById('species-picker-search');
   searchEl.value = '';
+  document.getElementById('species-picker-custom').value = '';
   renderSpeciesPickerGroups('');
   document.getElementById('species-picker-modal').showModal();
   searchEl.focus();
+}
+
+// Sets a species on the given rod's hidden select (dispatching change so
+// the Other-text-input toggle and anything else listening stays correct),
+// then re-renders its quick-pick row. `promote` is true for a picker pick
+// (always joins the quick-pick row) and false for the free-text escape
+// hatch below (left to the normal save-time ensureSpeciesInRecords, which
+// only adds genuinely novel species - unchanged from before this redesign).
+async function pickSpeciesForRod(rod, species, promote){
+  const sel = document.querySelector('.catch-type[data-rod="'+rod+'"]');
+  if(sel){
+    sel.value = species;
+    sel.dispatchEvent(new Event('change'));
+  }
+  if(promote && currentPersonId) await promoteQuickPick(currentPersonId, species);
+  renderCatchTypeButtons(rod);
 }
 
 function renderSpeciesPickerGroups(query){
@@ -9368,28 +9637,33 @@ function renderSpeciesPickerGroups(query){
   const groups = SPECIES_GROUPS[currentWaterType] || SPECIES_GROUPS.fresh;
   const person = people.find(p=>p.id===currentPersonId);
   const trophy = person ? getTrophySpeciesFor(person) : [];
+  const filterByProvince = !!currentProvince && !speciesPickerShowAll;
+
+  const labelEl = document.getElementById('species-picker-province-label');
+  const showAllBtn = document.getElementById('species-picker-showall-btn');
+  if(labelEl) labelEl.textContent = filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa';
+  if(showAllBtn){
+    showAllBtn.style.display = currentProvince ? 'inline-flex' : 'none';
+    showAllBtn.textContent = filterByProvince ? 'Show all provinces' : ('Show ' + currentProvince + ' only');
+  }
+
   const html = groups.map(g=>{
-    const items = g.species.filter(sp=> !q || sp.toLowerCase().includes(q));
+    const items = g.species.filter(sp=>
+      (!filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince))) &&
+      (!q || sp.n.toLowerCase().includes(q))
+    );
     if(!items.length) return '';
     return `<div style="margin-bottom:16px;">
       <p class="sub-heading" style="margin:0 0 8px;">${escapeHtml(g.name)}</p>
       <div style="display:flex;flex-wrap:wrap;gap:6px;">
-        ${items.map(sp=>`<button type="button" class="mini-btn species-picker-item" data-species="${escapeHtml(sp)}" style="${trophy.includes(sp) ? 'border-color:var(--dam);' : ''}">${escapeHtml(sp)}</button>`).join('')}
+        ${items.map(sp=>`<button type="button" class="mini-btn species-picker-item" data-species="${escapeHtml(sp.n)}" style="${trophy.includes(sp.n) ? 'border-color:var(--dam);' : ''}">${escapeHtml(sp.n)}</button>`).join('')}
       </div>
     </div>`;
   }).join('');
-  wrap.innerHTML = html || '<p class="pc-line muted">No species match that search.</p>';
+  wrap.innerHTML = html || '<p class="pc-line muted">No species match' + (q ? ' "' + escapeHtml(q) + '"' : ' that') + (filterByProvince ? ' for ' + escapeHtml(currentProvince) + '.' : '.') + '</p>';
   wrap.querySelectorAll('.species-picker-item').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
-      const species = btn.dataset.species;
-      const rod = speciesPickerRod;
-      const sel = document.querySelector('.catch-type[data-rod="'+rod+'"]');
-      if(sel){
-        sel.value = species;
-        sel.dispatchEvent(new Event('change'));
-      }
-      if(currentPersonId) await promoteQuickPick(currentPersonId, species);
-      renderCatchTypeButtons(rod);
+      await pickSpeciesForRod(speciesPickerRod, btn.dataset.species, true);
       document.getElementById('species-picker-modal').close();
     });
   });
@@ -9398,9 +9672,37 @@ function renderSpeciesPickerGroups(query){
 document.getElementById('species-picker-search').addEventListener('input', (e)=>{
   renderSpeciesPickerGroups(e.target.value);
 });
+document.getElementById('species-picker-showall-btn').addEventListener('click', ()=>{
+  speciesPickerShowAll = !speciesPickerShowAll;
+  renderSpeciesPickerGroups(document.getElementById('species-picker-search').value);
+});
+document.getElementById('species-picker-custom-use').addEventListener('click', ()=>{
+  const val = document.getElementById('species-picker-custom').value.trim();
+  if(!val) return;
+  const rod = speciesPickerRod;
+  const sel = document.querySelector('.catch-type[data-rod="'+rod+'"]');
+  const otherEl = document.querySelector('.catch-type-other[data-rod="'+rod+'"]');
+  if(sel){ sel.value = 'Other'; sel.dispatchEvent(new Event('change')); }
+  if(otherEl) otherEl.value = val;
+  renderCatchTypeButtons(rod);
+  document.getElementById('species-picker-modal').close();
+});
 document.getElementById('species-picker-x').addEventListener('click', ()=>{
   document.getElementById('species-picker-modal').close();
 });
+
+// The past-catch card's species select is static (unlike the rod cards',
+// which are rebuilt fresh each render), so this is wired exactly once here
+// rather than inside attachRodCardHandlers.
+(function(){
+  const pastSel = document.querySelector('.catch-type[data-rod="past"]');
+  if(pastSel){
+    pastSel.addEventListener('change', ()=>{
+      const otherEl = document.querySelector('.catch-type-other[data-rod="past"]');
+      if(otherEl) otherEl.style.display = pastSel.value === 'Other' ? 'block' : 'none';
+    });
+  }
+})();
 
 function attachRodCardHandlers(){
   document.querySelectorAll('.catch-weight, .catch-net-weight').forEach(setupWeightUnitInput);
@@ -9617,19 +9919,29 @@ function attachRodCardHandlers(){
       renderPhotoPreview(rod);
     });
   });
-  document.querySelectorAll('.catch-type').forEach(sel=>{
+  // Scoped to #rod-cards - its selects are rebuilt fresh every call. The
+  // past-catch card's equivalent select is static, so it gets this same
+  // listener wired exactly once, separately, near its other one-time setup.
+  document.querySelectorAll('#rod-cards .catch-type').forEach(sel=>{
     sel.addEventListener('change', ()=>{
       const otherEl = document.querySelector('.catch-type-other[data-rod="'+sel.dataset.rod+'"]');
       if(otherEl) otherEl.style.display = sel.value === 'Other' ? 'block' : 'none';
     });
   });
   refreshCatchTypeOptionsForWater();
-  document.querySelectorAll('#water-type-toggle button').forEach(btn=>{
+  // Scoped to #rod-cards - these elements are rebuilt fresh every call, so
+  // no risk of piling up duplicate listeners the way a global query would
+  // on the past-catch card's static equivalent (wired once, separately).
+  document.querySelectorAll('#rod-cards .water-type-toggle-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
+  });
+  document.querySelectorAll('#rod-cards .province-change-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
-      if(btn.dataset.water === currentWaterType) return;
-      currentWaterType = btn.dataset.water;
-      try{ localStorage.setItem('pk_fishing_water_type', currentWaterType); }catch(e){}
-      buildRodCards();
+      const row = document.querySelector('.province-row[data-ctx="'+btn.dataset.ctx+'"]');
+      if(!row) return;
+      const show = row.style.display === 'none';
+      renderProvinceRow(btn.dataset.ctx);
+      row.style.display = show ? 'flex' : 'none';
     });
   });
   document.querySelectorAll('.log-catch-btn').forEach(btn=>{
@@ -12172,6 +12484,63 @@ async function lookupWaterName(coords){
   }catch(e){ /* offline, slow or blocked: just skip the suggestion */ }
   finally{ clearTimeout(timer); }
   return name;
+}
+
+// Best-effort: which SA province these coordinates fall in, via OpenStreetMap's
+// free reverse-geocoder (Nominatim) - same reasoning as lookupWaterName above,
+// and it genuinely returns the exact province names (checked directly against
+// known coordinates for Gauteng, Western Cape and KwaZulu-Natal before relying
+// on it). Never prompts for GPS itself - only ever called with coordinates
+// already captured some other way, so there's no extra permission prompt.
+const provinceCache = {};
+async function lookupProvince(coords){
+  if(!coords || !navigator.onLine) return null;
+  const key = coords.lat.toFixed(2) + ',' + coords.lng.toFixed(2);
+  if(key in provinceCache) return provinceCache[key];
+  const ctrl = new AbortController();
+  const timer = setTimeout(()=>ctrl.abort(), 5000);
+  let province = null;
+  try{
+    const res = await fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat='+coords.lat+'&lon='+coords.lng+'&zoom=5&addressdetails=1', {signal: ctrl.signal});
+    if(res.ok){
+      const data = await res.json();
+      const state = data.address && data.address.state;
+      if(state) province = PROVINCE_NAMES.find(p=> p.toLowerCase() === String(state).toLowerCase()) || null;
+    }
+  }catch(e){ /* offline, slow or blocked: just skip the default */ }
+  finally{ clearTimeout(timer); }
+  provinceCache[key] = province;
+  return province;
+}
+
+// Prefers the active session's own venue coordinates - already captured
+// when that venue was created, so this never needs another GPS prompt.
+async function coordsForActiveSessionVenue(){
+  if(!activeSession || !activeSession.venue_id) return null;
+  try{
+    const venues = await loadMyVenues();
+    const v = venues.find(x=>x.id===activeSession.venue_id);
+    if(v && v.latitude != null && v.longitude != null) return {lat:v.latitude, lng:v.longitude};
+  }catch(e){ console.error(e); }
+  return null;
+}
+
+// Resolves currentProvince from whatever coordinates are already available -
+// the active session's venue, or (for the past-catch form) whatever was
+// entered there - never by prompting for GPS on its own. A no-op once
+// already resolved for the same session/coordinates, so safe to call often.
+async function resolveProvinceIfNeeded(){
+  const key = activeSession ? 'session:'+activeSession.id
+    : (pastCatchCoords ? 'past:'+pastCatchCoords.lat+','+pastCatchCoords.lng : null);
+  if(!key || provinceResolvedForKey === key) return;
+  provinceResolvedForKey = key;
+  const coords = activeSession ? await coordsForActiveSessionVenue() : pastCatchCoords;
+  if(!coords) return;
+  const detected = await lookupProvince(coords);
+  if(detected && provinceResolvedForKey === key){
+    currentProvince = detected;
+    onContextChanged();
+  }
 }
 
 async function findOrPromptVenue(coords){
@@ -15083,6 +15452,7 @@ document.getElementById('past-catch-coord-apply').addEventListener('click', ()=>
   pastCatchCoords = {lat, lng};
   results.innerHTML = `<div class="pc-line muted"><i class="ti ti-map-pin" style="vertical-align:-2px;" aria-hidden="true"></i> Location set — ${lat.toFixed(4)}, ${lng.toFixed(4)}</div>`;
   document.getElementById('past-catch-coord-entry').style.display = 'none';
+  resolveProvinceIfNeeded();
 });
 
 // Shared pin-drop map, used by both the past-catch form and session editing.
@@ -15141,6 +15511,7 @@ document.getElementById('past-catch-venue-pin').addEventListener('click', ()=>{
     pastCatchCoords = coords;
     document.getElementById('past-catch-venue-results').innerHTML =
       `<div class="pc-line muted"><i class="ti ti-map-pin" style="vertical-align:-2px;" aria-hidden="true"></i> Location set — ${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)}</div>`;
+    resolveProvinceIfNeeded();
   });
 });
 
@@ -15639,13 +16010,16 @@ document.getElementById('past-catch-venue-lookup').addEventListener('click', asy
       document.getElementById('past-catch-venue').value = p.name;
       pastCatchCoords = {lat: p.lat, lng: p.lng};
       results.innerHTML = `<div class="pc-line muted"><i class="ti ti-map-pin" style="vertical-align:-2px;" aria-hidden="true"></i> Location set — ${escapeHtml(p.name)} will appear on your map.</div>`;
+      resolveProvinceIfNeeded();
     });
   });
 });
 
 document.getElementById('past-catch-save-btn').addEventListener('click', async ()=>{
   const st = document.getElementById('past-catch-status');
-  const species = document.getElementById('past-catch-species').value;
+  const speciesSelVal = document.getElementById('past-catch-species').value;
+  const otherEl = document.querySelector('.catch-type-other[data-rod="past"]');
+  const species = speciesSelVal === 'Other' ? (otherEl ? otherEl.value.trim() : '') : speciesSelVal;
   const weightRaw = document.getElementById('past-catch-weight').value;
   const dateVal = document.getElementById('past-catch-date').value;
   const venueName = document.getElementById('past-catch-venue').value.trim();
@@ -15653,7 +16027,7 @@ document.getElementById('past-catch-save-btn').addEventListener('click', async (
 
   const myId = getMyFishermanId();
   if(!myId){ st.textContent = 'Could not find your angler profile.'; return; }
-  if(!species){ st.textContent = 'Pick a species.'; return; }
+  if(!species){ st.textContent = 'Enter what you caught — pick a species, or type one in if you chose Other.'; return; }
   if(!weightRaw || parseFloat(weightRaw) <= 0){ st.textContent = 'Enter a weight.'; return; }
   if(!dateVal){ st.textContent = 'Pick a date.'; return; }
   if(new Date(dateVal) > new Date()){ st.textContent = 'That date is in the future.'; return; }
@@ -15709,7 +16083,14 @@ document.getElementById('past-catch-save-btn').addEventListener('click', async (
     };
     for(let i=1; i<=MAX_HOOKS; i++){ payload['hook'+i+'_note'] = ''; }
     await sbPost('catches', payload);
+    // Same as the rod-card flow: a genuinely custom species (typed via
+    // Other, not already on the standard list) gets its own Reel Records
+    // tile automatically.
+    await ensureSpeciesInRecords(myId, species);
 
+    document.getElementById('past-catch-species').value = '';
+    if(otherEl){ otherEl.value = ''; otherEl.style.display = 'none'; }
+    renderCatchTypeButtons('past');
     document.getElementById('past-catch-weight').value = '';
     document.getElementById('past-catch-date').value = '';
     document.getElementById('past-catch-time').value = '';
