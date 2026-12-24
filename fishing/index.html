@@ -9208,6 +9208,16 @@ function rodCardHtml(r){
     </section>`;
 }
 
+// Whether the rod-card toggle should offer Saltwater at all: the country
+// needs a saltwater list, AND - unlike the past-catch form, which can log a
+// catch from any trip - the detected/chosen province has to actually be
+// coastal, otherwise "Saltwater" is nonsense for wherever you're fishing
+// right now (e.g. Free State has no coast).
+function rodCanUseSalt(person){
+  const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
+  return !!SALTWATER_SPECIES_BY_COUNTRY[country] && (!currentProvince || COASTAL_PROVINCES.includes(currentProvince));
+}
+
 // Shared by the rod-cards panel and the "Log a past catch" card - both need
 // the same water-type toggle and province line, just in different places on
 // the page, so one generator keeps them in sync instead of duplicating markup.
@@ -9215,7 +9225,7 @@ function rodCardHtml(r){
 // "Change" button knows which province-row element to open.
 function contextControlsHtml(ctx, person){
   const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
-  const hasSalt = !!SALTWATER_SPECIES_BY_COUNTRY[country];
+  const hasSalt = ctx === 'past' ? !!SALTWATER_SPECIES_BY_COUNTRY[country] : rodCanUseSalt(person);
   const provinceLabel = currentProvince || 'Not set — tap Change';
   return `
     ${hasSalt ? `
@@ -9243,7 +9253,10 @@ function renderProvinceRow(ctx){
     btn.addEventListener('click', ()=>{
       currentProvince = btn.dataset.province;
       row.style.display = 'none';
-      onContextChanged();
+      // The rod-card toggle's very presence depends on whether this province
+      // is coastal (see rodCanUseSalt) - a full rebuild is what re-evaluates
+      // that, not just patching the existing elements in place.
+      if(ctx === 'rod') buildRodCards(); else onContextChanged();
     });
   });
 }
@@ -9285,6 +9298,14 @@ function setGlobalWaterType(type){
 function buildRodCards(){
   const el = document.getElementById('rod-cards');
   const person = people.find(p=>p.id===currentPersonId);
+  // Can't stay toggled to Saltwater once the detected/chosen province rules
+  // it out for the rod-card context (e.g. switching to Free State) - fall
+  // back to Freshwater rather than leave the select showing a salt species
+  // list with no toggle left to explain why.
+  if(currentWaterType === 'salt' && !rodCanUseSalt(person)){
+    currentWaterType = 'fresh';
+    try{ localStorage.setItem('pk_fishing_water_type', 'fresh'); }catch(e){}
+  }
   el.innerHTML = '<section class="card" id="water-type-card">'
     + '<p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>'
     + contextControlsHtml('rod', person)
@@ -9554,6 +9575,28 @@ function renderCatchTypeButtons(rod){
   const sel = document.querySelector('.catch-type[data-rod="'+rod+'"]');
   const wrap = document.querySelector('.catch-type-buttons[data-rod="'+rod+'"]');
   if(!sel || !wrap) return;
+  // Something's already picked - show just that one pill, not the whole
+  // quick-pick row, so the card doesn't stay cluttered once you've decided.
+  // "Change" clears it and brings the full row back.
+  if(sel.value){
+    const opt = [...sel.options].find(o=>o.value===sel.value);
+    const otherEl = document.querySelector('.catch-type-other[data-rod="'+rod+'"]');
+    const label = sel.value === 'Other' ? ((otherEl && otherEl.value.trim()) || 'Other') : (opt ? opt.text : sel.value);
+    // The pill already shows the right text (custom-typed text included) -
+    // no need for the raw Other text box to stay visible underneath it too.
+    // Its value is left alone, just hidden, so Change can bring it straight
+    // back if this was a custom entry.
+    if(otherEl) otherEl.style.display = 'none';
+    wrap.innerHTML = `<button type="button" class="mini-btn catch-type-btn" style="background:var(--dam);color:#fff;border-color:var(--dam);" disabled>${escapeHtml(label)}</button>`
+      + `<button type="button" class="mini-btn catch-type-change-btn" data-rod="${rod}">Change</button>`;
+    const changeBtn = wrap.querySelector('.catch-type-change-btn');
+    if(changeBtn) changeBtn.addEventListener('click', ()=>{
+      sel.value = '';
+      sel.dispatchEvent(new Event('change'));
+      renderCatchTypeButtons(rod);
+    });
+    return;
+  }
   const person = people.find(p=>p.id===currentPersonId);
   const trophy = person ? getTrophySpeciesFor(person) : [];
   let quick = trophy.filter(sp => (SPECIES_WATER_TYPE[sp] || 'fresh') === currentWaterType);
