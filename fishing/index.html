@@ -3415,8 +3415,12 @@ const RARE_SPECIES = ['Eel','Koi','Largemouth Yellowfish'];
 // data, FishBase, the FBIS-linked iNaturalist South Africa freshwater-fish
 // project and Skelton's species accounts (see "South African Angling
 // Species" doc) — only species the sources confirm anglers actually target
-// are included; generic buckets (Yellowfish, Bass, Tilapia, Mudfish, Eel)
-// stay available for anyone unsure which variant they caught.
+// are included. The generic buckets (Yellowfish, Bass, Tilapia, Mudfish,
+// Eel) stay in this list purely so a historical catch logged against one of
+// them (from before the species picker had specific options for everything)
+// still counts as "known" rather than auto-adding a stray Reel Records
+// tile — they're no longer offered anywhere a species gets picked; "+ Other
+// species" → type it in covers anyone genuinely unsure which fish they caught.
 const ALL_TROPHY_SPECIES = [
   'Carp','Mirror Carp','Leather Carp','Grass Carp','Barbel',
   'Yellowfish','Largemouth Yellowfish','Smallmouth Yellowfish','Clanwilliam Yellowfish','Scaly Yellowfish',
@@ -3447,22 +3451,22 @@ const SPECIES_BY_COUNTRY = {
   'South Africa': [
     {v:'Carp', l:'Common Carp'}, {v:'Mirror Carp', l:'Mirror Carp'}, {v:'Leather Carp', l:'Leather Carp'},
     {v:'Grass Carp', l:'Grass Carp'}, {v:'Koi', l:'Koi'},
-    {v:'Bass', l:'Bass (unsure which)'}, {v:'Largemouth Bass', l:'Largemouth Bass'}, {v:'Smallmouth Bass', l:'Smallmouth Bass'},
+    {v:'Largemouth Bass', l:'Largemouth Bass'}, {v:'Smallmouth Bass', l:'Smallmouth Bass'},
     {v:'Spotted Bass', l:'Spotted Bass'}, {v:'Bluegill Sunfish', l:'Bluegill Sunfish'},
     {v:'Barbel', l:'Barbel (Catfish)'},
-    {v:'Tilapia', l:'Tilapia (unsure which)'}, {v:'Mozambique Tilapia', l:'Mozambique Tilapia (Kurper)'},
+    {v:'Mozambique Tilapia', l:'Mozambique Tilapia (Kurper)'},
     {v:'Banded Tilapia', l:'Banded Tilapia'}, {v:'Redbreast Tilapia', l:'Redbreast Tilapia'}, {v:'Black Tilapia', l:'Black Tilapia'},
     {v:'Nile Tilapia', l:'Nile Tilapia'}, {v:'Blue Tilapia', l:'Blue Tilapia'}, {v:'Threespot Tilapia', l:'Threespot Tilapia'},
     {v:'Canary Kurper', l:'Canary Kurper'},
-    {v:'Yellowfish', l:'Yellowfish (unsure which)'}, {v:'Largemouth Yellowfish', l:'Largemouth Yellowfish'},
+    {v:'Largemouth Yellowfish', l:'Largemouth Yellowfish'},
     {v:'Smallmouth Yellowfish', l:'Smallmouth Yellowfish'}, {v:'Clanwilliam Yellowfish', l:'Clanwilliam Yellowfish'},
     {v:'Scaly Yellowfish', l:'Scaly Yellowfish'}, {v:'Large-scale Yellowfish', l:'Large-scale Yellowfish'},
     {v:'KwaZulu-Natal Yellowfish', l:'KwaZulu-Natal Yellowfish'}, {v:'Papermouth', l:'Papermouth'},
     {v:'Clanwilliam Sawfin', l:'Clanwilliam Sawfin'}, {v:'Berg-Breede River Whitefish', l:'Berg-Breede River Whitefish'},
-    {v:'Mudfish', l:'Mudfish (unsure which)'}, {v:'Moggel', l:'Moggel'}, {v:'Orange River Mudfish', l:'Orange River Mudfish'},
+    {v:'Moggel', l:'Moggel'}, {v:'Orange River Mudfish', l:'Orange River Mudfish'},
     {v:'Rednose Labeo', l:'Rednose Labeo'}, {v:'Tugela Labeo', l:'Tugela Labeo'}, {v:'Silver Labeo', l:'Silver Labeo'},
     {v:'Purple Labeo', l:'Purple Labeo'}, {v:'Leaden Labeo', l:'Leaden Labeo'}, {v:'Clanwilliam Sandfish', l:'Clanwilliam Sandfish'},
-    {v:'Eel', l:'Eel (unsure which)'}, {v:'Longfin Eel', l:'Longfin Eel'}, {v:'Shortfin Eel', l:'Shortfin Eel'},
+    {v:'Longfin Eel', l:'Longfin Eel'}, {v:'Shortfin Eel', l:'Shortfin Eel'},
     {v:'Giant Mottled Eel', l:'Giant Mottled Eel'},
     {v:'Tigerfish', l:'Tigerfish'}, {v:'African Pike', l:'African Pike'},
     {v:'Rainbow Trout', l:'Rainbow Trout'}, {v:'Brown Trout', l:'Brown Trout'},
@@ -9813,20 +9817,20 @@ function renderCatchTypeButtons(rod){
   if(!sel || !wrap) return;
   // Something's already picked - show just that one pill, not the whole
   // quick-pick row, so the card doesn't stay cluttered once you've decided.
-  // "Change" clears it and brings the full row back.
+  // Tapping it again clears the pick and brings the full row back - the
+  // same toggle behaviour as picking it in the first place, just in reverse.
   if(sel.value){
     const opt = [...sel.options].find(o=>o.value===sel.value);
     const otherEl = document.querySelector('.catch-type-other[data-rod="'+rod+'"]');
     const label = sel.value === 'Other' ? ((otherEl && otherEl.value.trim()) || 'Other') : (opt ? opt.text : sel.value);
     // The pill already shows the right text (custom-typed text included) -
     // no need for the raw Other text box to stay visible underneath it too.
-    // Its value is left alone, just hidden, so Change can bring it straight
-    // back if this was a custom entry.
+    // Its value is left alone, just hidden, so un-tapping it can bring it
+    // straight back if this was a custom entry.
     if(otherEl) otherEl.style.display = 'none';
-    wrap.innerHTML = `<button type="button" class="mini-btn catch-type-btn" style="background:var(--dam);color:#fff;border-color:var(--dam);" disabled>${escapeHtml(label)}</button>`
-      + `<button type="button" class="mini-btn catch-type-change-btn" data-rod="${rod}">Change</button>`;
-    const changeBtn = wrap.querySelector('.catch-type-change-btn');
-    if(changeBtn) changeBtn.addEventListener('click', ()=>{
+    wrap.innerHTML = `<button type="button" class="mini-btn catch-type-btn catch-type-selected-btn" style="background:var(--dam);color:#fff;border-color:var(--dam);">${escapeHtml(label)}</button>`;
+    const selectedBtn = wrap.querySelector('.catch-type-selected-btn');
+    if(selectedBtn) selectedBtn.addEventListener('click', ()=>{
       sel.value = '';
       sel.dispatchEvent(new Event('change'));
       renderCatchTypeButtons(rod);
