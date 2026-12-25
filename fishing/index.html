@@ -1244,6 +1244,11 @@
 
         <div id="active-competitions-bar" style="display:none;margin-bottom:14px;font-size:13px;"></div>
 
+        <section class="card" id="session-water-card">
+          <p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>
+          <div id="session-water-card-body"></div>
+        </section>
+
         <section class="card" id="session-setup">
           <h2>Start a session</h2>
           <input type="hidden" id="session-competition" value="">
@@ -9326,21 +9331,22 @@ function rodCardHtml(r){
     </section>`;
 }
 
-// Whether the rod-card toggle should offer Saltwater at all: the country
-// needs a saltwater list, AND - unlike the past-catch form, which can log a
-// catch from any trip - the detected/chosen province has to actually be
-// coastal, otherwise "Saltwater" is nonsense for wherever you're fishing
-// right now (e.g. Free State has no coast).
+// Whether the "Fishing today" toggle should offer Saltwater at all: the
+// country needs a saltwater list, AND - unlike the past-catch form, which
+// can log a catch from any trip - the detected/chosen province has to
+// actually be coastal, otherwise "Saltwater" is nonsense for wherever
+// you're fishing right now (e.g. Free State has no coast).
 function rodCanUseSalt(person){
   const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
   return !!SALTWATER_SPECIES_BY_COUNTRY[country] && (!currentProvince || COASTAL_PROVINCES.includes(currentProvince));
 }
 
-// Shared by the rod-cards panel and the "Log a past catch" card - both need
-// the same water-type toggle and province line, just in different places on
-// the page, so one generator keeps them in sync instead of duplicating markup.
-// `ctx` tags which instance this is ('rod' | 'past') purely so a click on its
-// "Change" button knows which province-row element to open.
+// Shared by the "Fishing today" session card and the "Log a past catch"
+// card - both need the same water-type toggle and province line, just in
+// different places on the page, so one generator keeps them in sync instead
+// of duplicating markup. `ctx` tags which instance this is ('rod' | 'past')
+// purely so a click on its "Change" button knows which province-row
+// element to open.
 function contextControlsHtml(ctx, person){
   const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
   const hasSalt = ctx === 'past' ? !!SALTWATER_SPECIES_BY_COUNTRY[country] : rodCanUseSalt(person);
@@ -9371,10 +9377,10 @@ function renderProvinceRow(ctx){
     btn.addEventListener('click', ()=>{
       currentProvince = btn.dataset.province;
       row.style.display = 'none';
-      // The rod-card toggle's very presence depends on whether this province
-      // is coastal (see rodCanUseSalt) - a full rebuild is what re-evaluates
+      // The toggle's very presence depends on whether this province is
+      // coastal (see rodCanUseSalt) - a full rebuild is what re-evaluates
       // that, not just patching the existing elements in place.
-      if(ctx === 'rod') buildRodCards(); else onContextChanged();
+      if(ctx === 'rod') renderSessionWaterCard(); else onContextChanged();
     });
   });
 }
@@ -9397,12 +9403,43 @@ function onContextChanged(){
   refreshCatchTypeOptionsForWater();
 }
 
+// "Fishing today" - decided once here instead of repeated on every rod
+// card. Its own persistent card rather than part of buildRodCards' innerHTML,
+// since it sits above the session-setup/session-active-bar pair and needs to
+// survive whichever of those two is currently shown. A province change can
+// rule Saltwater back out (rodCanUseSalt), which is why this needs a real
+// rebuild rather than just patching classes in place, same reasoning
+// buildRodCards used to have when the toggle lived inside it.
+function renderSessionWaterCard(){
+  const person = people.find(p=>p.id===currentPersonId);
+  if(currentWaterType === 'salt' && !rodCanUseSalt(person)){
+    currentWaterType = 'fresh';
+    try{ localStorage.setItem('pk_fishing_water_type', 'fresh'); }catch(e){}
+  }
+  const body = document.getElementById('session-water-card-body');
+  if(!body) return;
+  body.innerHTML = contextControlsHtml('rod', person);
+  body.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
+  });
+  body.querySelectorAll('.province-change-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const row = document.querySelector('.province-row[data-ctx="'+btn.dataset.ctx+'"]');
+      if(!row) return;
+      const show = row.style.display === 'none';
+      renderProvinceRow(btn.dataset.ctx);
+      row.style.display = show ? 'flex' : 'none';
+    });
+  });
+  resolveProvinceIfNeeded();
+  refreshCatchTypeOptionsForWater();
+}
+
 // One water type for the whole app, shared by the rod-cards panel and the
 // past-catch card - you're not fishing both at once, so there's no reason
-// for them to disagree. buildRodCards covers the rod-card side (its toggle
-// is rebuilt fresh) and refreshes every .catch-type select globally; the
-// two lines after it fix up the past-catch card's own static elements,
-// which buildRodCards doesn't touch.
+// for them to disagree. buildRodCards refreshes every .catch-type select
+// globally; the two lines after it fix up the past-catch card's own static
+// elements, which buildRodCards doesn't touch.
 function setGlobalWaterType(type){
   const next = type === 'salt' ? 'salt' : 'fresh';
   if(next === currentWaterType) return;
@@ -9416,22 +9453,9 @@ function setGlobalWaterType(type){
 function buildRodCards(){
   const el = document.getElementById('rod-cards');
   const person = people.find(p=>p.id===currentPersonId);
-  // Can't stay toggled to Saltwater once the detected/chosen province rules
-  // it out for the rod-card context (e.g. switching to Free State) - fall
-  // back to Freshwater rather than leave the select showing a salt species
-  // list with no toggle left to explain why.
-  if(currentWaterType === 'salt' && !rodCanUseSalt(person)){
-    currentWaterType = 'fresh';
-    try{ localStorage.setItem('pk_fishing_water_type', 'fresh'); }catch(e){}
-  }
-  el.innerHTML = '<section class="card" id="water-type-card">'
-    + '<p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>'
-    + contextControlsHtml('rod', person)
-    + '</section>'
-    + '<div class="empty" id="no-fisherman-empty">Could not find your angler profile — try signing out and back in from the Profile tab.</div>'
+  el.innerHTML = '<div class="empty" id="no-fisherman-empty">Could not find your angler profile — try signing out and back in from the Profile tab.</div>'
     + RODS.map(rodCardHtml).join('');
   attachRodCardHandlers();
-  resolveProvinceIfNeeded();
 }
 
 // ---------- Recast confirmation ----------
@@ -10145,21 +10169,6 @@ function attachRodCardHandlers(){
     });
   });
   refreshCatchTypeOptionsForWater();
-  // Scoped to #rod-cards - these elements are rebuilt fresh every call, so
-  // no risk of piling up duplicate listeners the way a global query would
-  // on the past-catch card's static equivalent (wired once, separately).
-  document.querySelectorAll('#rod-cards .water-type-toggle-btn').forEach(btn=>{
-    btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
-  });
-  document.querySelectorAll('#rod-cards .province-change-btn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      const row = document.querySelector('.province-row[data-ctx="'+btn.dataset.ctx+'"]');
-      if(!row) return;
-      const show = row.style.display === 'none';
-      renderProvinceRow(btn.dataset.ctx);
-      row.style.display = show ? 'flex' : 'none';
-    });
-  });
   document.querySelectorAll('.log-catch-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       const rod = btn.dataset.rod;
@@ -17853,6 +17862,7 @@ document.getElementById('complete-profile-save').addEventListener('click', async
 });
 
 function renderAll(){
+  renderSessionWaterCard();
   buildRodCards();
   renderRodVisibility();
   renderTimers();
