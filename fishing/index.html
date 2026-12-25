@@ -9576,7 +9576,23 @@ async function getDefaultSpeciesForActiveVenue(){
 // Quick-pick buttons are the angler's own Reel Records species, filtered
 // to the current water type — everything else lives behind "+ Other
 // species", which opens the full grouped, searchable picker (openSpeciesPicker)
-// instead of dumping every option onto the rod card as a button.
+// instead of dumping every option onto the rod card as a button. Shared with
+// the Other-species picker so it can hide these same species there instead
+// of listing them twice.
+function getQuickPickSpecies(person){
+  const trophy = person ? getTrophySpeciesFor(person) : [];
+  let quick = trophy.filter(sp => (SPECIES_WATER_TYPE[sp] || 'fresh') === currentWaterType);
+  // Nothing of this water type in Reel Records yet (new angler, or their
+  // first time logging saltwater/freshwater) - fall back to a small
+  // province-aware starter set instead of an empty row. Purely a display
+  // default: it's never written to trophy_species itself.
+  if(!quick.length && currentProvince){
+    const defaults = PROVINCE_DEFAULT_SPECIES[currentWaterType];
+    quick = (defaults && defaults[currentProvince]) || [];
+  }
+  return quick;
+}
+
 function renderCatchTypeButtons(rod){
   const sel = document.querySelector('.catch-type[data-rod="'+rod+'"]');
   const wrap = document.querySelector('.catch-type-buttons[data-rod="'+rod+'"]');
@@ -9604,16 +9620,7 @@ function renderCatchTypeButtons(rod){
     return;
   }
   const person = people.find(p=>p.id===currentPersonId);
-  const trophy = person ? getTrophySpeciesFor(person) : [];
-  let quick = trophy.filter(sp => (SPECIES_WATER_TYPE[sp] || 'fresh') === currentWaterType);
-  // Nothing of this water type in Reel Records yet (new angler, or their
-  // first time logging saltwater/freshwater) - fall back to a small
-  // province-aware starter set instead of an empty row. Purely a display
-  // default: it's never written to trophy_species itself.
-  if(!quick.length && currentProvince){
-    const defaults = PROVINCE_DEFAULT_SPECIES[currentWaterType];
-    quick = (defaults && defaults[currentProvince]) || [];
-  }
+  const quick = getQuickPickSpecies(person);
   wrap.innerHTML = quick.map(v=>{
     const opt = [...sel.options].find(o=>o.value===v);
     return `<button type="button" class="mini-btn catch-type-btn" data-value="${escapeHtml(v)}"
@@ -9700,8 +9707,13 @@ function renderSpeciesPickerGroups(query){
   const groups = SPECIES_GROUPS[currentWaterType] || SPECIES_GROUPS.fresh;
   const person = people.find(p=>p.id===currentPersonId);
   const trophy = person ? getTrophySpeciesFor(person) : [];
+  // Species already sitting on the quick-pick row (the angler's Reel
+  // Records, or the province starter set) are a tap away without opening
+  // this picker at all - leaving them in here too would just show the
+  // same fish twice.
+  const quickPick = getQuickPickSpecies(person);
   const filterByProvince = !!currentProvince && !speciesPickerShowAll;
-  const matchesFilters = sp => !filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince));
+  const matchesFilters = sp => !quickPick.includes(sp.n) && (!filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince)));
   const visibleGroups = groups.filter(g => g.species.some(matchesFilters));
 
   const labelEl = document.getElementById('species-picker-province-label');
