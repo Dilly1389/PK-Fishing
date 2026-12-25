@@ -1252,7 +1252,7 @@
             <input type="text" maxlength="100" id="session-venue" placeholder="Where are you fishing?" autocomplete="pk-venue-1" name="pk-venue-field-1" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
             <div id="venue-suggestion-list" style="display:none;border:1px solid var(--line);border-radius:8px;margin-top:4px;overflow:hidden;"></div>
           </div>
-          <div class="field">
+          <div class="field" id="session-province-wrap">
             <label>Province</label>
             <select id="session-province"></select>
           </div>
@@ -1278,8 +1278,10 @@
             <div class="pc-line muted" id="session-active-meta"></div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <label style="font-size:12px;color:var(--muted);">Province</label>
-            <select id="session-active-province" class="mini-btn" style="padding:6px 8px;"></select>
+            <span id="session-active-province-wrap" style="display:contents;">
+              <label style="font-size:12px;color:var(--muted);">Province</label>
+              <select id="session-active-province" class="mini-btn" style="padding:6px 8px;"></select>
+            </span>
             <div class="catch-toggle" id="session-active-water-toggle" style="display:none;"></div>
             <label for="session-active-peg" style="font-size:12px;color:var(--muted);">Peg</label>
             <input type="text" maxlength="20" id="session-active-peg" placeholder="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="width:72px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-family:inherit;font-size:14px;background:var(--paper);color:var(--ink);">
@@ -9423,6 +9425,14 @@ function onContextChanged(){
   renderSessionContext();
 }
 
+// Province (and everything it drives - coastal gating, the grouped species
+// picker's province filter) only means anything for South Africa;
+// PROVINCE_NAMES is specifically the 9 SA provinces.
+function currentPersonIsSouthAfrican(){
+  const person = people.find(p=>p.id===currentPersonId);
+  return ((person && person.country) || SPECIES_DEFAULT_COUNTRY) === 'South Africa';
+}
+
 // Province field shared by session setup and the active-session bar - a
 // plain dropdown rather than the past-catch form's "label + Change + chip
 // row" pattern, since here it's one of the setup fields itself, not a
@@ -9450,6 +9460,17 @@ function renderSessionContext(){
     try{ localStorage.setItem('pk_fishing_water_type', 'fresh'); }catch(e){}
   }
   const hasSalt = rodCanUseSalt(person);
+  // Hide the province field entirely for any country but South Africa,
+  // rather than showing a list of SA provinces that means nothing there.
+  const isSouthAfrica = currentPersonIsSouthAfrican();
+  if(!isSouthAfrica && currentProvince){
+    currentProvince = null;
+  }
+
+  const setupProvinceWrap = document.getElementById('session-province-wrap');
+  if(setupProvinceWrap) setupProvinceWrap.style.display = isSouthAfrica ? 'block' : 'none';
+  const activeProvinceWrap = document.getElementById('session-active-province-wrap');
+  if(activeProvinceWrap) activeProvinceWrap.style.display = isSouthAfrica ? 'contents' : 'none';
 
   ['session-province', 'session-active-province'].forEach(id=>{
     const sel = document.getElementById(id);
@@ -9504,7 +9525,7 @@ wireSessionProvinceSelect('session-active-province');
 // at this point, so it's left to the GPS capture already built into
 // starting a session (see session-start-btn below).
 async function detectProvinceForSessionVenue(name){
-  if(sessionProvinceManuallySet) return;
+  if(sessionProvinceManuallySet || !currentPersonIsSouthAfrican()) return;
   try{
     const venues = await loadMyVenues();
     const v = findVenueByName(venues, name);
@@ -11405,7 +11426,7 @@ document.getElementById('session-start-btn').addEventListener('click', async ()=
     // until right now - reuse the GPS fix capturePosition() just took rather
     // than prompting again, same as detectProvinceForSessionVenue does for
     // an already-known venue.
-    if(coords && !sessionProvinceManuallySet){
+    if(coords && !sessionProvinceManuallySet && currentPersonIsSouthAfrican()){
       const detectedProvince = await lookupProvince(coords);
       if(detectedProvince){ currentProvince = detectedProvince; renderSessionContext(); }
     }
