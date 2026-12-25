@@ -1457,7 +1457,16 @@
         <h2>Reel Records</h2>
         <div id="reel-records-settings-body">
           <p class="pc-line muted" style="margin-bottom:8px;">Pick which species show in your Reel Records. You can still log a catch as any species.</p>
-          <div id="details-trophy-species" style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:14px;"></div>
+          <div id="reel-records-watertoggle" class="catch-toggle" style="display:none;margin-bottom:12px;"></div>
+          <div class="field" style="margin-bottom:0;">
+            <input type="text" id="reel-records-search" placeholder="Search species..." autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin:10px 0 2px;flex-wrap:wrap;">
+            <span class="pc-line muted" id="reel-records-province-label" style="margin:0;"></span>
+            <button type="button" class="mini-btn" id="reel-records-showall-btn" style="padding:5px 10px;min-height:auto;display:none;"></button>
+          </div>
+          <div id="details-trophy-species" style="margin-top:8px;"></div>
+          <p class="pc-line" id="reel-records-count-line" style="margin:10px 0 14px;font-weight:700;"></p>
           <button class="primary-btn" id="reel-records-save-btn">Save</button>
           <div class="status" id="reel-records-save-status"></div>
         </div>
@@ -5782,15 +5791,113 @@ function populateMyDetails(){
     if(p.avatar_url){ avatarPreview.src = p.avatar_url; avatarPreview.style.display = 'inline-block'; }
     else{ avatarPreview.style.display = 'none'; }
   }
-  const selected = getTrophySpeciesFor(p);
-  const speciesEl = document.getElementById('details-trophy-species');
-  if(speciesEl){
-    speciesEl.innerHTML = getAllSpeciesFor(p).map(s=>`
-      <label class="check-row" style="flex-basis:calc(50% - 5px);">
-        <input type="checkbox" class="trophy-species-check" value="${escapeHtml(s.v)}" ${selected.includes(s.v) ? 'checked' : ''}> ${escapeHtml(s.l)}
-      </label>`).join('');
-  }
+  reelRecordsSelected = new Set(getTrophySpeciesFor(p));
+  reelRecordsWaterType = 'fresh';
+  reelRecordsShowAll = false;
+  renderReelRecordsPicker(p);
 }
+
+// ---------- Reel Records species picker ----------
+// Same grouped/searchable/province-aware treatment as the "+ Other species"
+// picker (SPECIES_GROUPS, matchesFilters), adapted for a persistent
+// multi-select instead of a pick-one-and-close flow: every category is an
+// always-available accordion (so ticking species across several categories
+// doesn't mean losing your place), and the selection lives in a Set rather
+// than relying on checkboxes surviving a re-render. Tracks both water types
+// at once, since trophy_species is one flat list, not split by water type.
+let reelRecordsWaterType = 'fresh';
+let reelRecordsShowAll = false;
+let reelRecordsSelected = new Set();
+
+function reelRecordsCap(){ return isPro() ? Infinity : FREE_REEL_RECORDS; }
+
+function renderReelRecordsPicker(person){
+  const hasSalt = !!SALTWATER_SPECIES_BY_COUNTRY[(person && person.country) || SPECIES_DEFAULT_COUNTRY];
+  if(!hasSalt) reelRecordsWaterType = 'fresh';
+  const toggleEl = document.getElementById('reel-records-watertoggle');
+  if(toggleEl){
+    toggleEl.style.display = hasSalt ? 'flex' : 'none';
+    toggleEl.innerHTML = `
+      <button type="button" class="reel-records-water-btn sel-yes${reelRecordsWaterType==='fresh' ? ' active' : ''}" data-water="fresh">Freshwater</button>
+      <button type="button" class="reel-records-water-btn sel-no${reelRecordsWaterType==='salt' ? ' active' : ''}" data-water="salt">Saltwater</button>`;
+    toggleEl.querySelectorAll('.reel-records-water-btn').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        reelRecordsWaterType = btn.dataset.water;
+        toggleEl.querySelectorAll('.reel-records-water-btn').forEach(b=> b.classList.toggle('active', b===btn));
+        renderReelRecordsSpeciesList();
+      });
+    });
+  }
+  renderReelRecordsSpeciesList();
+}
+
+function renderReelRecordsSpeciesList(){
+  const wrap = document.getElementById('details-trophy-species');
+  if(!wrap) return;
+  const q = (document.getElementById('reel-records-search').value || '').trim().toLowerCase();
+  const groups = SPECIES_GROUPS[reelRecordsWaterType] || SPECIES_GROUPS.fresh;
+  const filterByProvince = !!currentProvince && !reelRecordsShowAll;
+  const matchesFilters = sp => !filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince));
+
+  const labelEl = document.getElementById('reel-records-province-label');
+  const showAllBtn = document.getElementById('reel-records-showall-btn');
+  if(labelEl) labelEl.textContent = filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa';
+  if(showAllBtn){
+    showAllBtn.style.display = currentProvince ? 'inline-flex' : 'none';
+    showAllBtn.textContent = filterByProvince ? 'Show all provinces' : ('Show ' + currentProvince + ' only');
+  }
+
+  const checkRowHtml = sp => `<label class="check-row">
+      <input type="checkbox" class="trophy-species-check" value="${escapeHtml(sp.n)}" ${reelRecordsSelected.has(sp.n) ? 'checked' : ''}> ${escapeHtml(sp.n)}
+    </label>`;
+
+  let html;
+  if(q){
+    html = groups.map(g=>{
+      const items = g.species.filter(sp=> matchesFilters(sp) && sp.n.toLowerCase().includes(q));
+      if(!items.length) return '';
+      return `<p class="sub-heading" style="margin:14px 0 4px;">${escapeHtml(g.name)}</p>${items.map(checkRowHtml).join('')}`;
+    }).join('') || '<p class="pc-line muted">No species match "' + escapeHtml(q) + '".</p>';
+  }else{
+    html = groups.map(g=>{
+      const items = g.species.filter(matchesFilters);
+      if(!items.length) return '';
+      const checkedCount = items.filter(sp=>reelRecordsSelected.has(sp.n)).length;
+      return `<details class="ins-row-expand"${checkedCount ? ' open' : ''}>
+          <summary>${escapeHtml(g.name)}${checkedCount ? ' (' + checkedCount + ' selected)' : ''}</summary>
+          <div style="padding-bottom:6px;">${items.map(checkRowHtml).join('')}</div>
+        </details>`;
+    }).join('') || '<p class="pc-line muted">No species' + (filterByProvince ? ' for ' + escapeHtml(currentProvince) : '') + '.</p>';
+  }
+  wrap.innerHTML = html;
+  wrap.querySelectorAll('.trophy-species-check').forEach(cb=>{
+    cb.addEventListener('change', ()=>{
+      if(cb.checked) reelRecordsSelected.add(cb.value); else reelRecordsSelected.delete(cb.value);
+      updateReelRecordsCountUI();
+    });
+  });
+  updateReelRecordsCountUI();
+}
+
+function updateReelRecordsCountUI(){
+  const cap = reelRecordsCap();
+  const n = reelRecordsSelected.size;
+  const line = document.getElementById('reel-records-count-line');
+  if(line){
+    line.textContent = isFinite(cap)
+      ? n + ' of ' + cap + ' selected — free plan, upgrade to Pro for unlimited'
+      : n + ' selected';
+    line.style.color = (isFinite(cap) && n >= cap) ? 'var(--dam)' : '';
+  }
+  document.querySelectorAll('.trophy-species-check').forEach(cb=>{
+    cb.disabled = !cb.checked && isFinite(cap) && n >= cap;
+  });
+}
+document.getElementById('reel-records-search').addEventListener('input', renderReelRecordsSpeciesList);
+document.getElementById('reel-records-showall-btn').addEventListener('click', ()=>{
+  reelRecordsShowAll = !reelRecordsShowAll;
+  renderReelRecordsSpeciesList();
+});
 
 document.getElementById('details-save-btn').addEventListener('click', async ()=>{
   const p = people.find(x=>x.user_id === session.user.id);
@@ -5832,10 +5939,13 @@ document.getElementById('reel-records-save-btn').addEventListener('click', async
   if(!p){ st.textContent = 'Could not find your profile.'; return; }
   st.textContent = 'Saving...';
   try{
-    const chosenSpecies = Array.from(document.querySelectorAll('.trophy-species-check:checked')).map(cb=>cb.value);
+    const chosenSpecies = Array.from(reelRecordsSelected);
     const patch = { trophy_species: chosenSpecies.length ? JSON.stringify(chosenSpecies) : null };
     await sbPatch('fishermen', 'id=eq.'+p.id, patch);
     Object.assign(p, patch);
+    // Only logged when this account is genuinely over the free cap, same
+    // "is this Pro perk actually used" check checkLimit does elsewhere.
+    if(isPro() && chosenSpecies.length > FREE_REEL_RECORDS) markProFeatureUsed('unlimited_reel_records');
     st.textContent = 'Saved.';
     setTimeout(()=> st.textContent='', 1500);
   }catch(e){
@@ -6623,6 +6733,7 @@ function insLocked(title){
     + '<button type="button" class="mini-btn" data-ins-upgrade="' + escapeHtml(title) + '">🔒 Pro: tap to unlock</button></div>';
 }
 const FREE_RODS = 1;
+const FREE_REEL_RECORDS = 3;
 const FREE_LIMITS = {
   tackle: {table:'tackle_items', col:'owner_user_id'},
   rigs:   {max:1,  table:'rigs', col:'creator_user_id', label:'rig'},
@@ -6842,7 +6953,8 @@ const PRO_FEATURE_LABELS = {
   unlimited_trip_plans: 'More than one planned trip at a time',
   csv_export: 'Exporting catches as CSV',
   record_images: 'Sharing a record image (venue board, catch card, or personal bests)',
-  tackle_import: 'Importing tackle from a spreadsheet'
+  tackle_import: 'Importing tackle from a spreadsheet',
+  unlimited_reel_records: 'More than 3 Reel Records species (free cap)'
 };
 async function markProFeatureUsed(featureKey){
   const myId = getMyFishermanId();
