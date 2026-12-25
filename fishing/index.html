@@ -3501,9 +3501,11 @@ const SALTWATER_SPECIES_BY_COUNTRY = {
 // handful that are genuinely stocked/found nationwide.
 const SPECIES_GROUPS = {
   fresh: [
-    {name:'Carp & Mudfish', species:[
+    {name:'Carp', species:[
       {n:'Carp', all:true}, {n:'Mirror Carp', all:true}, {n:'Leather Carp', all:true},
-      {n:'Grass Carp', p:['KwaZulu-Natal','Gauteng','Mpumalanga']}, {n:'Koi', all:true},
+      {n:'Grass Carp', p:['KwaZulu-Natal','Gauteng','Mpumalanga']}, {n:'Koi', all:true}
+    ]},
+    {name:'Mudfish', species:[
       {n:'Moggel', p:['Free State','Gauteng','Northern Cape','North West','Western Cape','Eastern Cape','Mpumalanga']},
       {n:'Orange River Mudfish', p:['Free State','Gauteng','Northern Cape','North West']},
       {n:'Rednose Labeo', p:['Free State','Gauteng','Northern Cape','North West']},
@@ -3524,10 +3526,12 @@ const SPECIES_GROUPS = {
       {n:'Clanwilliam Sawfin', p:['Western Cape']},
       {n:'Berg-Breede River Whitefish', p:['Western Cape']}
     ]},
-    {name:'Bass & Sunfish', species:[
+    {name:'Bass', species:[
       {n:'Largemouth Bass', p:['Western Cape','Eastern Cape','KwaZulu-Natal','North West','Limpopo','Gauteng','Mpumalanga','Free State']},
       {n:'Smallmouth Bass', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga']},
-      {n:'Spotted Bass', p:['Mpumalanga','Western Cape']},
+      {n:'Spotted Bass', p:['Mpumalanga','Western Cape']}
+    ]},
+    {name:'Sunfish', species:[
       {n:'Bluegill Sunfish', p:['Western Cape','Eastern Cape','KwaZulu-Natal','Mpumalanga','Free State']}
     ]},
     {name:'Tilapia / Kurper', species:[
@@ -3540,8 +3544,10 @@ const SPECIES_GROUPS = {
       {n:'Threespot Tilapia', p:['Limpopo']},
       {n:'Canary Kurper', p:['Limpopo']}
     ]},
-    {name:'Catfish & Eels', species:[
-      {n:'Barbel', all:true},
+    {name:'Catfish', species:[
+      {n:'Barbel', all:true}
+    ]},
+    {name:'Eels', species:[
       {n:'Longfin Eel', p:['KwaZulu-Natal','Eastern Cape','Western Cape']},
       {n:'Shortfin Eel', p:['KwaZulu-Natal','Eastern Cape']},
       {n:'Giant Mottled Eel', p:['KwaZulu-Natal','Eastern Cape']}
