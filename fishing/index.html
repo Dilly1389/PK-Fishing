@@ -1244,11 +1244,6 @@
 
         <div id="active-competitions-bar" style="display:none;margin-bottom:14px;font-size:13px;"></div>
 
-        <section class="card" id="session-water-card">
-          <p class="sub-heading" style="margin:0 0 8px;">Fishing today</p>
-          <div id="session-water-card-body"></div>
-        </section>
-
         <section class="card" id="session-setup">
           <h2>Start a session</h2>
           <input type="hidden" id="session-competition" value="">
@@ -1258,12 +1253,20 @@
             <div id="venue-suggestion-list" style="display:none;border:1px solid var(--line);border-radius:8px;margin-top:4px;overflow:hidden;"></div>
           </div>
           <div class="field">
+            <label>Province</label>
+            <select id="session-province"></select>
+          </div>
+          <div class="field">
             <label>How many rods?</label>
             <select id="session-rods"></select>
           </div>
           <div class="field">
             <label for="session-peg">Peg or stand number (optional)</label>
             <input type="text" maxlength="20" id="session-peg" placeholder="e.g. 14 or Stand B" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+          </div>
+          <div class="field" id="session-water-toggle-wrap" style="display:none;">
+            <label>Fishing today</label>
+            <div class="catch-toggle" id="session-water-toggle"></div>
           </div>
           <button class="primary-btn" id="session-start-btn">Start session</button>
           <div class="status" id="session-status"></div>
@@ -1275,6 +1278,9 @@
             <div class="pc-line muted" id="session-active-meta"></div>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label style="font-size:12px;color:var(--muted);">Province</label>
+            <select id="session-active-province" class="mini-btn" style="padding:6px 8px;"></select>
+            <div class="catch-toggle" id="session-active-water-toggle" style="display:none;"></div>
             <label for="session-active-peg" style="font-size:12px;color:var(--muted);">Peg</label>
             <input type="text" maxlength="20" id="session-active-peg" placeholder="none" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" style="width:72px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;font-family:inherit;font-size:14px;background:var(--paper);color:var(--ink);">
             <label style="font-size:12px;color:var(--muted);">Rods</label>
@@ -3770,10 +3776,16 @@ async function addSpeciesToRecords(fishermanId, species){
   if(!p || !species) return;
   const current = getTrophySpeciesFor(p);
   if(current.includes(species)) return;
+  // Same free-plan cap the Reel Records settings screen enforces - without
+  // this, picking different "Other" species while fishing would be a free
+  // way around a limit the settings screen otherwise holds firm on. Still
+  // logs the catch fine either way; this only skips the Reel Records tile.
+  if(!isPro() && current.length >= FREE_REEL_RECORDS) return;
   const updated = [...current, species];
   try{
     await sbPatch('fishermen', 'id=eq.'+fishermanId, {trophy_species: JSON.stringify(updated)});
     p.trophy_species = JSON.stringify(updated);
+    if(isPro() && updated.length > FREE_REEL_RECORDS) markProFeatureUsed('unlimited_reel_records');
   }catch(e){ console.error('addSpeciesToRecords failed', e); }
 }
 
@@ -5701,7 +5713,7 @@ function renderAccountArea(){
     makeCardCollapsible('reel-records-settings-card', 'reel-records-settings-body', 'pk_fishing_collapse_reelrecords');
     makeCardCollapsible('past-catch-card', 'past-catch-body', 'pk_fishing_collapse_pastcatch');
     refreshVenueSuggestions();
-    wireVenueSuggestions('session-venue', 'venue-suggestion-list');
+    wireVenueSuggestions('session-venue', 'venue-suggestion-list', detectProvinceForSessionVenue);
     wireVenueSuggestions('past-catch-venue', 'venue-suggestion-list-past');
     wireVenueSuggestions('plan-venue', 'venue-suggestion-list-plan');
   }else{
@@ -6738,7 +6750,7 @@ function insLocked(title){
     + '<button type="button" class="mini-btn" data-ins-upgrade="' + escapeHtml(title) + '">🔒 Pro: tap to unlock</button></div>';
 }
 const FREE_RODS = 1;
-const FREE_REEL_RECORDS = 3;
+const FREE_REEL_RECORDS = 5;
 const FREE_LIMITS = {
   tackle: {table:'tackle_items', col:'owner_user_id'},
   rigs:   {max:1,  table:'rigs', col:'creator_user_id', label:'rig'},
@@ -9364,8 +9376,11 @@ function contextControlsHtml(ctx, person){
     <div class="province-row" data-ctx="${ctx}" style="display:none;flex-wrap:wrap;gap:6px;margin-top:8px;"></div>`;
 }
 
-// Fills in a province-row (the chip list under "Change") for one context -
-// coastal provinces only while fishing saltwater, all 9 for freshwater.
+// Fills in a province-row (the chip list under "Change") for the
+// past-catch form - coastal provinces only while fishing saltwater, all 9
+// for freshwater. The session/rod context uses a plain <select> instead
+// (see renderSessionContext) since there it's a setup field, not a
+// secondary override tucked behind a button.
 function renderProvinceRow(ctx){
   const row = document.querySelector('.province-row[data-ctx="'+ctx+'"]');
   if(!row) return;
@@ -9377,10 +9392,7 @@ function renderProvinceRow(ctx){
     btn.addEventListener('click', ()=>{
       currentProvince = btn.dataset.province;
       row.style.display = 'none';
-      // The toggle's very presence depends on whether this province is
-      // coastal (see rodCanUseSalt) - a full rebuild is what re-evaluates
-      // that, not just patching the existing elements in place.
-      if(ctx === 'rod') renderSessionWaterCard(); else onContextChanged();
+      onContextChanged();
     });
   });
 }
@@ -9401,38 +9413,104 @@ function onContextChanged(){
   updateWaterToggleButtonStates();
   updateProvinceDisplays();
   refreshCatchTypeOptionsForWater();
+  // Covers the session/rod side too (its own <select>s and toggle, not just
+  // the past-catch form's) - this fires from resolveProvinceIfNeeded for
+  // either context, so both need to end up in sync.
+  renderSessionContext();
 }
 
-// "Fishing today" - decided once here instead of repeated on every rod
-// card. Its own persistent card rather than part of buildRodCards' innerHTML,
-// since it sits above the session-setup/session-active-bar pair and needs to
-// survive whichever of those two is currently shown. A province change can
-// rule Saltwater back out (rodCanUseSalt), which is why this needs a real
-// rebuild rather than just patching classes in place, same reasoning
-// buildRodCards used to have when the toggle lived inside it.
-function renderSessionWaterCard(){
+// Province field shared by session setup and the active-session bar - a
+// plain dropdown rather than the past-catch form's "label + Change + chip
+// row" pattern, since here it's one of the setup fields itself, not a
+// secondary override tucked behind a button.
+function provinceOptionsHtml(selected){
+  return '<option value="">Not set</option>'
+    + PROVINCE_NAMES.map(n=> `<option value="${escapeHtml(n)}"${selected===n ? ' selected' : ''}>${escapeHtml(n)}</option>`).join('');
+}
+
+// Whether the province select's own value was ever changed by hand this
+// session - once it has, auto-detection (from picking a known venue, or
+// from GPS when a new venue is created) stops overwriting it.
+let sessionProvinceManuallySet = false;
+
+// "Fishing today" - decided once as part of session setup instead of
+// repeated on every rod card, and mirrored into the active-session bar
+// (same pattern as peg/rods already being duplicated there) so it stays
+// editable for as long as the session runs. A province change can rule
+// Saltwater back out (rodCanUseSalt), which is why the toggle's own HTML -
+// not just its active class - gets rebuilt here.
+function renderSessionContext(){
   const person = people.find(p=>p.id===currentPersonId);
   if(currentWaterType === 'salt' && !rodCanUseSalt(person)){
     currentWaterType = 'fresh';
     try{ localStorage.setItem('pk_fishing_water_type', 'fresh'); }catch(e){}
   }
-  const body = document.getElementById('session-water-card-body');
-  if(!body) return;
-  body.innerHTML = contextControlsHtml('rod', person);
-  body.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
-    btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
+  const hasSalt = rodCanUseSalt(person);
+
+  ['session-province', 'session-active-province'].forEach(id=>{
+    const sel = document.getElementById(id);
+    if(sel) sel.innerHTML = provinceOptionsHtml(currentProvince);
   });
-  body.querySelectorAll('.province-change-btn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      const row = document.querySelector('.province-row[data-ctx="'+btn.dataset.ctx+'"]');
-      if(!row) return;
-      const show = row.style.display === 'none';
-      renderProvinceRow(btn.dataset.ctx);
-      row.style.display = show ? 'flex' : 'none';
+
+  const toggleHtml = `
+    <button type="button" class="water-type-toggle-btn sel-yes${currentWaterType==='fresh' ? ' active' : ''}" data-water="fresh">Freshwater</button>
+    <button type="button" class="water-type-toggle-btn sel-no${currentWaterType==='salt' ? ' active' : ''}" data-water="salt">Saltwater</button>`;
+
+  const setupWrap = document.getElementById('session-water-toggle-wrap');
+  const setupToggle = document.getElementById('session-water-toggle');
+  if(setupWrap) setupWrap.style.display = hasSalt ? 'block' : 'none';
+  if(setupToggle){
+    setupToggle.innerHTML = toggleHtml;
+    setupToggle.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
+      btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
     });
-  });
+  }
+  const activeToggle = document.getElementById('session-active-water-toggle');
+  if(activeToggle){
+    activeToggle.style.display = hasSalt ? 'flex' : 'none';
+    activeToggle.innerHTML = toggleHtml;
+    activeToggle.querySelectorAll('.water-type-toggle-btn').forEach(btn=>{
+      btn.addEventListener('click', ()=> setGlobalWaterType(btn.dataset.water));
+    });
+  }
+
   resolveProvinceIfNeeded();
   refreshCatchTypeOptionsForWater();
+}
+
+// The province <select>s are static elements (unlike the toggle, which gets
+// rebuilt by renderSessionContext) - wired once here, same reasoning as the
+// past-catch card's one-time listener setup elsewhere.
+function wireSessionProvinceSelect(id){
+  const sel = document.getElementById(id);
+  if(!sel) return;
+  sel.addEventListener('change', ()=>{
+    currentProvince = sel.value || null;
+    sessionProvinceManuallySet = true;
+    renderSessionContext();
+  });
+}
+wireSessionProvinceSelect('session-province');
+wireSessionProvinceSelect('session-active-province');
+
+// Picking a venue you've already fished before (it has saved coordinates)
+// is enough to know the province without waiting for a session to exist or
+// prompting for GPS - reuses coordinates already on file, same principle
+// resolveProvinceIfNeeded follows. A brand-new venue has no coordinates yet
+// at this point, so it's left to the GPS capture already built into
+// starting a session (see session-start-btn below).
+async function detectProvinceForSessionVenue(name){
+  if(sessionProvinceManuallySet) return;
+  try{
+    const venues = await loadMyVenues();
+    const v = findVenueByName(venues, name);
+    if(!v || v.latitude == null || v.longitude == null) return;
+    const detected = await lookupProvince({lat: v.latitude, lng: v.longitude});
+    if(detected && !sessionProvinceManuallySet){
+      currentProvince = detected;
+      renderSessionContext();
+    }
+  }catch(e){ console.error('detectProvinceForSessionVenue failed', e); }
 }
 
 // One water type for the whole app, shared by the rod-cards panel and the
@@ -10812,9 +10890,10 @@ async function renderSessionUi(){
     if(rodsSel && !rodsSel.options.length) rodsSel.innerHTML = rodsOptionsHtml(1);
     await renderActiveCompetitionsBar();
     refreshVenueSuggestions();
-    wireVenueSuggestions('session-venue', 'venue-suggestion-list');
+    wireVenueSuggestions('session-venue', 'venue-suggestion-list', detectProvinceForSessionVenue);
     wireVenueSuggestions('past-catch-venue', 'venue-suggestion-list-past');
   }
+  renderSessionContext();
   renderSessionFeed();
   updateCompetitionAttachOption();
 }
@@ -11318,6 +11397,14 @@ document.getElementById('session-start-btn').addEventListener('click', async ()=
         }
       }
     }
+    // A brand-new venue has no saved coordinates to detect a province from
+    // until right now - reuse the GPS fix capturePosition() just took rather
+    // than prompting again, same as detectProvinceForSessionVenue does for
+    // an already-known venue.
+    if(coords && !sessionProvinceManuallySet){
+      const detectedProvince = await lookupProvince(coords);
+      if(detectedProvince){ currentProvince = detectedProvince; renderSessionContext(); }
+    }
     if(existing){
       venueId = existing.id;
       venueName = existing.name;
@@ -11469,6 +11556,9 @@ document.getElementById('session-log-save').addEventListener('click', async ()=>
 document.getElementById('session-end-btn').addEventListener('click', async ()=>{
   if(!activeSession) return;
   if(!window.confirm('End this session?\n\nYour rods, timers and rig selections will be cleared. Logged catches are kept.')) return;
+  // Next session starts fresh - a manual province pick from this one
+  // shouldn't block auto-detection for wherever's fished next.
+  sessionProvinceManuallySet = false;
   const endedSession = activeSession;
   const endedAt = new Date().toISOString();
   const startedAt = endedSession.started_at ? new Date(endedSession.started_at) : null;
@@ -11672,7 +11762,7 @@ async function refreshVenueSuggestions(){
 // merges its own saved logins into a datalist popup, which is why sign-in
 // details kept appearing over the venue field no matter what autocomplete
 // value we set. This popup is ours, so nothing can be injected into it.
-function wireVenueSuggestions(inputId, listId){
+function wireVenueSuggestions(inputId, listId, onPick){
   const input = document.getElementById(inputId);
   const list = document.getElementById(listId);
   if(!input || !list || input.dataset.suggestWired) return;
@@ -11696,6 +11786,7 @@ function wireVenueSuggestions(inputId, listId){
       btn.addEventListener('click', ()=>{
         input.value = btn.dataset.name;
         list.style.display = 'none';
+        if(onPick) onPick(btn.dataset.name);
       });
     });
   }
@@ -17862,7 +17953,7 @@ document.getElementById('complete-profile-save').addEventListener('click', async
 });
 
 function renderAll(){
-  renderSessionWaterCard();
+  renderSessionContext();
   buildRodCards();
   renderRodVisibility();
   renderTimers();
