@@ -3519,13 +3519,19 @@ const SALTWATER_SPECIES_BY_COUNTRY = {
   ]
 };
 
-// Grouped the same two ways (fresh/salt) for the "Other species" expanded
-// picker's categories, search and province filtering — same n-values as the
-// flat lists above, so a pick here always matches a real <option> on the
-// catch-type select. `p` is the provinces a species is actually confirmed
-// in (see the "South African Angling Species" doc); `all:true` marks the
-// handful that are genuinely stocked/found nationwide.
+// Grouped by country, then fresh/salt, for the "Other species" expanded
+// picker's categories, search and province filtering, and for the Reel
+// Records picker — same n-values as the flat SPECIES_BY_COUNTRY/
+// SALTWATER_SPECIES_BY_COUNTRY lists above, so a pick here always matches a
+// real <option> on the catch-type select. `p` is the provinces a species is
+// actually confirmed in (South Africa only - see the "South African
+// Angling Species" doc); `all:true` marks the handful that are genuinely
+// stocked/found nationwide. A country with no province data (every country
+// but South Africa) just omits `p`/`all` entirely - currentProvince never
+// gets set outside South Africa (see currentPersonIsSouthAfrican), so
+// matchesFilters' province check never runs for those species anyway.
 const SPECIES_GROUPS = {
+  'South Africa': {
   fresh: [
     {name:'Carp', species:[
       {n:'Carp', all:true}, {n:'Mirror Carp', all:true}, {n:'Leather Carp', all:true},
@@ -3662,15 +3668,42 @@ const SPECIES_GROUPS = {
       {n:'Bull Shark', p:['Western Cape','Eastern Cape','KwaZulu-Natal']}
     ]}
   ]
+  },
+  // No saltwater list for the UK yet (see SALTWATER_SPECIES_BY_COUNTRY) -
+  // same freshwater-only species as SPECIES_BY_COUNTRY['United Kingdom']
+  // above, just grouped for the picker instead of one flat list.
+  'United Kingdom': {
+  fresh: [
+    {name:'Carp', species:[{n:'Carp'}, {n:'Mirror Carp'}, {n:'Grass Carp'}]},
+    {name:'Tench', species:[{n:'Tench'}]},
+    {name:'Bream', species:[{n:'Bream'}]},
+    {name:'Roach & Rudd', species:[{n:'Roach'}, {n:'Rudd'}]},
+    {name:'Perch & Pike', species:[{n:'Perch'}, {n:'Pike'}]},
+    {name:'Crucian Carp', species:[{n:'Crucian Carp'}]},
+    {name:'Catfish', species:[{n:'Catfish'}]}
+  ]
+  }
 };
-// Reverse lookup built once from the groups above — given a species name,
-// which water type it belongs to. Used only to filter an angler's Reel
-// Records down to "the ones relevant right now" for the quick-pick row;
-// Reel Records itself stays unfiltered everywhere else.
+// Reverse lookup built once from the groups above, across every country —
+// given a species name, which water type it belongs to. Used only to filter
+// an angler's Reel Records down to "the ones relevant right now" for the
+// quick-pick row; Reel Records itself stays unfiltered everywhere else. A
+// name shared between countries (e.g. "Carp") is fresh in both, so there's
+// no real conflict to worry about if that ever changes.
 const SPECIES_WATER_TYPE = {};
-Object.keys(SPECIES_GROUPS).forEach(water=>{
-  SPECIES_GROUPS[water].forEach(g=> g.species.forEach(sp=>{ SPECIES_WATER_TYPE[sp.n] = water; }));
+Object.values(SPECIES_GROUPS).forEach(byWater=>{
+  Object.keys(byWater).forEach(water=>{
+    byWater[water].forEach(g=> g.species.forEach(sp=>{ SPECIES_WATER_TYPE[sp.n] = water; }));
+  });
 });
+
+// Which country's groups to show - the angler's own, falling back to the
+// default if their country has none (same fallback getSpeciesListFor uses).
+function speciesGroupsFor(person, water){
+  const country = (person && person.country) || SPECIES_DEFAULT_COUNTRY;
+  const byWater = SPECIES_GROUPS[country] || SPECIES_GROUPS[SPECIES_DEFAULT_COUNTRY];
+  return (byWater && (byWater[water] || byWater.fresh)) || [];
+}
 
 const PROVINCE_NAMES = ['Western Cape','Eastern Cape','Northern Cape','Free State','KwaZulu-Natal','North West','Gauteng','Mpumalanga','Limpopo'];
 const COASTAL_PROVINCES = ['Western Cape','Eastern Cape','KwaZulu-Natal','Northern Cape'];
@@ -5831,10 +5864,15 @@ function populateMyDetails(){
 let reelRecordsWaterType = 'fresh';
 let reelRecordsShowAll = false;
 let reelRecordsSelected = new Set();
+// Cached so renderReelRecordsSpeciesList() - fired from the water-toggle,
+// search box and show-all button, none of which have a person to hand -
+// knows whose country's species groups to show.
+let reelRecordsPerson = null;
 
 function reelRecordsCap(){ return isPro() ? Infinity : FREE_REEL_RECORDS; }
 
 function renderReelRecordsPicker(person){
+  reelRecordsPerson = person;
   const hasSalt = !!SALTWATER_SPECIES_BY_COUNTRY[(person && person.country) || SPECIES_DEFAULT_COUNTRY];
   if(!hasSalt) reelRecordsWaterType = 'fresh';
   const toggleEl = document.getElementById('reel-records-watertoggle');
@@ -5858,15 +5896,16 @@ function renderReelRecordsSpeciesList(){
   const wrap = document.getElementById('details-trophy-species');
   if(!wrap) return;
   const q = (document.getElementById('reel-records-search').value || '').trim().toLowerCase();
-  const groups = SPECIES_GROUPS[reelRecordsWaterType] || SPECIES_GROUPS.fresh;
-  const filterByProvince = !!currentProvince && !reelRecordsShowAll;
+  const groups = speciesGroupsFor(reelRecordsPerson, reelRecordsWaterType);
+  const isSouthAfrica = ((reelRecordsPerson && reelRecordsPerson.country) || SPECIES_DEFAULT_COUNTRY) === 'South Africa';
+  const filterByProvince = isSouthAfrica && !!currentProvince && !reelRecordsShowAll;
   const matchesFilters = sp => !filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince));
 
   const labelEl = document.getElementById('reel-records-province-label');
   const showAllBtn = document.getElementById('reel-records-showall-btn');
-  if(labelEl) labelEl.textContent = filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa';
+  if(labelEl) labelEl.textContent = isSouthAfrica ? (filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa') : '';
   if(showAllBtn){
-    showAllBtn.style.display = currentProvince ? 'inline-flex' : 'none';
+    showAllBtn.style.display = (isSouthAfrica && currentProvince) ? 'inline-flex' : 'none';
     showAllBtn.textContent = filterByProvince ? 'Show all provinces' : ('Show ' + currentProvince + ' only');
   }
 
@@ -9943,23 +9982,24 @@ async function pickSpeciesForRod(rod, species, promote){
 function renderSpeciesPickerGroups(query){
   const wrap = document.getElementById('species-picker-groups');
   const q = (query || '').trim().toLowerCase();
-  const groups = SPECIES_GROUPS[currentWaterType] || SPECIES_GROUPS.fresh;
   const person = people.find(p=>p.id===currentPersonId);
+  const groups = speciesGroupsFor(person, currentWaterType);
   const trophy = person ? getTrophySpeciesFor(person) : [];
   // Species already sitting on the quick-pick row (the angler's Reel
   // Records, or the province starter set) are a tap away without opening
   // this picker at all - leaving them in here too would just show the
   // same fish twice.
   const quickPick = getQuickPickSpecies(person);
-  const filterByProvince = !!currentProvince && !speciesPickerShowAll;
+  const isSouthAfrica = currentPersonIsSouthAfrican();
+  const filterByProvince = isSouthAfrica && !!currentProvince && !speciesPickerShowAll;
   const matchesFilters = sp => !quickPick.includes(sp.n) && (!filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince)));
   const visibleGroups = groups.filter(g => g.species.some(matchesFilters));
 
   const labelEl = document.getElementById('species-picker-province-label');
   const showAllBtn = document.getElementById('species-picker-showall-btn');
-  if(labelEl) labelEl.textContent = filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa';
+  if(labelEl) labelEl.textContent = isSouthAfrica ? (filterByProvince ? ('Showing species for ' + currentProvince) : 'Showing all South Africa') : '';
   if(showAllBtn){
-    showAllBtn.style.display = currentProvince ? 'inline-flex' : 'none';
+    showAllBtn.style.display = (isSouthAfrica && currentProvince) ? 'inline-flex' : 'none';
     showAllBtn.textContent = filterByProvince ? 'Show all provinces' : ('Show ' + currentProvince + ' only');
   }
 
