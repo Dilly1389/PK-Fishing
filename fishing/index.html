@@ -9640,22 +9640,24 @@ function refreshCatchTypeOptionsForWater(){
 }
 
 // ---------- "Other species" expanded picker ----------
-// Opened from the "+ Other species" button rendered above. Grouped,
-// searchable and province-filtered so the full ~45/~55-species list (see
-// SPECIES_GROUPS) stays usable instead of being dumped flat into one
-// dropdown or one giant row of buttons.
+// Opened from the "+ Other species" button rendered above. Two steps - pick
+// a category, then pick a fish from it - so the screen only ever shows one
+// thing at a time instead of a pillbar plus every one of that group's
+// species stacked underneath it. Still searchable and province-filtered so
+// the full ~45/~55-species list (see SPECIES_GROUPS) stays usable.
 let speciesPickerRod = null;
 let speciesPickerShowAll = false;
-// Which category pill is active (null = not set yet, picks the first
-// group). Reset every time the picker opens or the water type changes, so
-// it never shows last time's category for the wrong list.
+// Which category is active once step 2 is reached. Reset every time the
+// picker opens so it never shows last time's category for the wrong list.
 let speciesPickerActiveGroup = null;
+// 'category' = step 1 (pick a group), 'species' = step 2 (pick a fish).
+let speciesPickerStep = 'category';
 
 function openSpeciesPicker(rod){
   speciesPickerRod = rod;
   speciesPickerShowAll = false;
-  const groups = SPECIES_GROUPS[currentWaterType] || SPECIES_GROUPS.fresh;
-  speciesPickerActiveGroup = groups[0] ? groups[0].name : null;
+  speciesPickerStep = 'category';
+  speciesPickerActiveGroup = null;
   const searchEl = document.getElementById('species-picker-search');
   searchEl.value = '';
   document.getElementById('species-picker-custom').value = '';
@@ -9680,10 +9682,12 @@ async function pickSpeciesForRod(rod, species, promote){
   renderCatchTypeButtons(rod);
 }
 
-// Same two-level pattern Insights' "What works" pill bar uses: one row of
-// category pills, one panel of content for whichever pill is active - not
-// every category's full species list stacked and scrolled through.
-// Searching is the one case that cuts across every category at once.
+// Step 1 shows only the category chips that actually have a species for the
+// current province filter - an empty category is just clutter, so it's left
+// out rather than shown with a "nothing here" message. Picking one moves to
+// step 2, which replaces the chips with just that category's fish plus a
+// back link. Searching cuts across every category at once and ignores the
+// step entirely, same as before.
 function renderSpeciesPickerGroups(query){
   const wrap = document.getElementById('species-picker-groups');
   const q = (query || '').trim().toLowerCase();
@@ -9692,6 +9696,7 @@ function renderSpeciesPickerGroups(query){
   const trophy = person ? getTrophySpeciesFor(person) : [];
   const filterByProvince = !!currentProvince && !speciesPickerShowAll;
   const matchesFilters = sp => !filterByProvince || sp.all || (sp.p && sp.p.includes(currentProvince));
+  const visibleGroups = groups.filter(g => g.species.some(matchesFilters));
 
   const labelEl = document.getElementById('species-picker-province-label');
   const showAllBtn = document.getElementById('species-picker-showall-btn');
@@ -9702,11 +9707,10 @@ function renderSpeciesPickerGroups(query){
   }
 
   const itemBtnHtml = sp => `<button type="button" class="mini-btn species-picker-item" data-species="${escapeHtml(sp.n)}" style="${trophy.includes(sp.n) ? 'border-color:var(--dam);' : ''}">${escapeHtml(sp.n)}</button>`;
-  const pillHtml = (g, selected) => `<button type="button" class="ins-pill species-group-pill"${selected ? ' aria-selected="true"' : ''} data-group="${escapeHtml(g.name)}">${escapeHtml(g.name)}</button>`;
+  const groupPillHtml = g => `<button type="button" class="ins-pill species-group-pill" data-group="${escapeHtml(g.name)}">${escapeHtml(g.name)}</button>`;
 
-  let panelHtml;
   if(q){
-    panelHtml = groups.map(g=>{
+    const panelHtml = groups.map(g=>{
       const items = g.species.filter(sp=> matchesFilters(sp) && sp.n.toLowerCase().includes(q));
       if(!items.length) return '';
       return `<div style="margin-bottom:16px;width:100%;">
@@ -9714,25 +9718,34 @@ function renderSpeciesPickerGroups(query){
         <div style="display:flex;flex-wrap:wrap;gap:6px;">${items.map(itemBtnHtml).join('')}</div>
       </div>`;
     }).join('') || '<p class="pc-line muted">No species match "' + escapeHtml(q) + '"' + (filterByProvince ? ' for ' + escapeHtml(currentProvince) : '') + '.</p>';
-  }else{
-    if(!speciesPickerActiveGroup || !groups.some(g=>g.name===speciesPickerActiveGroup)){
-      speciesPickerActiveGroup = groups[0] ? groups[0].name : null;
-    }
+    wrap.innerHTML = `<div class="ins-pill-panel" style="display:flex;flex-wrap:wrap;gap:6px;">${panelHtml}</div>`;
+  }else if(speciesPickerStep === 'species' && speciesPickerActiveGroup && visibleGroups.some(g=>g.name===speciesPickerActiveGroup)){
     const activeGroup = groups.find(g=>g.name===speciesPickerActiveGroup);
     const items = activeGroup ? activeGroup.species.filter(matchesFilters) : [];
-    panelHtml = items.length ? items.map(itemBtnHtml).join('')
+    const itemsHtml = items.length ? items.map(itemBtnHtml).join('')
       : '<p class="pc-line muted">No species in this group' + (filterByProvince ? ' for ' + escapeHtml(currentProvince) : '') + '.</p>';
+    wrap.innerHTML = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">
+        <button type="button" class="mini-btn species-picker-back" style="padding:5px 10px;min-height:auto;">&larr; Back</button>
+        <p class="sub-heading" style="margin:0;">${escapeHtml(speciesPickerActiveGroup)}</p>
+      </div>
+      <div class="ins-pill-panel" style="display:flex;flex-wrap:wrap;gap:6px;">${itemsHtml}</div>`;
+  }else{
+    speciesPickerStep = 'category';
+    wrap.innerHTML = `<div class="ins-pillbar">${visibleGroups.map(groupPillHtml).join('')}</div>`;
   }
-
-  wrap.innerHTML = `<div class="ins-pillbar">${groups.map(g=>pillHtml(g, !q && g.name===speciesPickerActiveGroup)).join('')}</div>`
-    + `<div class="ins-pill-panel" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;">${panelHtml}</div>`;
 
   wrap.querySelectorAll('.species-group-pill').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       speciesPickerActiveGroup = btn.dataset.group;
-      document.getElementById('species-picker-search').value = '';
+      speciesPickerStep = 'species';
       renderSpeciesPickerGroups('');
     });
+  });
+  const backBtn = wrap.querySelector('.species-picker-back');
+  if(backBtn) backBtn.addEventListener('click', ()=>{
+    speciesPickerStep = 'category';
+    speciesPickerActiveGroup = null;
+    renderSpeciesPickerGroups('');
   });
   wrap.querySelectorAll('.species-picker-item').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
