@@ -2387,6 +2387,20 @@
       <label>Local Knowledge</label>
       <textarea maxlength="2000" id="venue-edit-knowledge" placeholder="Gate codes, best swims, where to park, bailiff habits — anything you'd want to know next time." autocomplete="pk-local-knowledge" style="min-height:80px;" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
     </div>
+    <div class="field">
+      <label>Swim photo</label>
+      <p class="pc-line muted" style="margin:0 0 8px;">A photo looking out over the water, so you can mark where things worked. Tap the photo to drop a labelled pin; tap a pin to remove it.</p>
+      <input type="file" accept="image/*" id="venue-edit-swim-input" style="display:none;">
+      <div id="venue-edit-swim-wrap" style="display:none;position:relative;margin-bottom:8px;max-width:100%;">
+        <img id="venue-edit-swim-img" style="width:100%;border-radius:10px;display:block;cursor:crosshair;" alt="Swim photo">
+        <div id="venue-edit-swim-pins" style="position:absolute;inset:0;"></div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="mini-btn" id="venue-edit-swim-upload-btn"><i class="ti ti-camera" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i><span id="venue-edit-swim-upload-label">Add swim photo</span></button>
+        <button type="button" class="mini-btn danger" id="venue-edit-swim-remove-btn" style="display:none;">Remove photo</button>
+      </div>
+      <div class="status" id="venue-edit-swim-status"></div>
+    </div>
     <button class="primary-btn" id="venue-edit-save">Save changes</button>
     <div class="status" id="venue-edit-status"></div>
   </div>
@@ -16231,6 +16245,8 @@ let editingVenue = null;
 let editingVenueCoords = null;
 let editingVenueBankDirection = null;
 let editingVenueBankSource = null; // 'osm' | 'manual' | null
+let editingVenueSwimPhoto = null;
+let editingVenueSwimPins = []; // [{x, y, label}], x/y as 0-100 percentages
 
 async function openVenueEdit(venueId){
   const venues = await loadMyVenues();
@@ -16240,15 +16256,95 @@ async function openVenueEdit(venueId){
   editingVenueCoords = (v.latitude != null) ? {lat: v.latitude, lng: v.longitude} : null;
   editingVenueBankDirection = v.bank_direction ?? null;
   editingVenueBankSource = v.bank_direction_source || null;
+  editingVenueSwimPhoto = v.swim_photo || null;
+  try{ editingVenueSwimPins = v.swim_photo_pins ? JSON.parse(v.swim_photo_pins) : []; }
+  catch(e){ editingVenueSwimPins = []; }
 
   document.getElementById('venue-edit-name').value = v.name || '';
   document.getElementById('venue-edit-knowledge').value = v.local_knowledge || '';
   document.getElementById('venue-edit-results').innerHTML = '';
   document.getElementById('venue-edit-status').textContent = '';
+  document.getElementById('venue-edit-swim-status').textContent = '';
   updateVenueEditCoordsLabel();
   updateVenueEditBankUi();
+  renderVenueEditSwimPhoto();
   document.getElementById('venue-edit-modal').showModal();
 }
+
+// Freeform labelled pins on a venue's own swim photo - not tied to any
+// specific catch, just a lightweight "this worked here" map for the swim
+// itself. Pins are positioned by percentage of the image's own width/height,
+// so they stay put regardless of how large the photo displays.
+function renderVenueEditSwimPhoto(){
+  const wrap = document.getElementById('venue-edit-swim-wrap');
+  const img = document.getElementById('venue-edit-swim-img');
+  const pinsEl = document.getElementById('venue-edit-swim-pins');
+  const removeBtn = document.getElementById('venue-edit-swim-remove-btn');
+  const uploadLabel = document.getElementById('venue-edit-swim-upload-label');
+  if(!wrap || !img || !pinsEl) return;
+  if(editingVenueSwimPhoto){
+    wrap.style.display = 'block';
+    img.src = editingVenueSwimPhoto;
+    if(removeBtn) removeBtn.style.display = 'inline-flex';
+    if(uploadLabel) uploadLabel.textContent = 'Replace swim photo';
+  }else{
+    wrap.style.display = 'none';
+    if(removeBtn) removeBtn.style.display = 'none';
+    if(uploadLabel) uploadLabel.textContent = 'Add swim photo';
+  }
+  pinsEl.innerHTML = editingVenueSwimPins.map((p,i)=>
+    `<button type="button" class="venue-swim-pin" data-idx="${i}" title="${escapeHtml(p.label)} — tap to remove"
+      style="position:absolute;left:${p.x}%;top:${p.y}%;transform:translate(-50%,-100%);background:var(--dam);color:#fff;
+      border:2px solid #fff;border-radius:999px 999px 999px 0;width:26px;height:26px;cursor:pointer;
+      font-size:12px;line-height:1;box-shadow:0 1px 4px rgba(0,0,0,.4);">📍</button>`
+  ).join('');
+  pinsEl.querySelectorAll('.venue-swim-pin').forEach(btn=>{
+    btn.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      const idx = parseInt(btn.dataset.idx, 10);
+      const p = editingVenueSwimPins[idx];
+      if(p && window.confirm('Remove the "' + p.label + '" pin?')){
+        editingVenueSwimPins.splice(idx, 1);
+        renderVenueEditSwimPhoto();
+      }
+    });
+  });
+}
+
+document.getElementById('venue-edit-swim-upload-btn').addEventListener('click', ()=>{
+  document.getElementById('venue-edit-swim-input').click();
+});
+document.getElementById('venue-edit-swim-input').addEventListener('change', async (e)=>{
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if(!file) return;
+  const st = document.getElementById('venue-edit-swim-status');
+  st.textContent = 'Uploading...';
+  try{
+    editingVenueSwimPhoto = await uploadPhoto(file, {maxDim: 1600, quality: 0.85});
+    editingVenueSwimPins = [];
+    renderVenueEditSwimPhoto();
+    st.textContent = '';
+  }catch(e){
+    console.error(e);
+    st.textContent = 'Could not upload: ' + (e.message || 'unknown error');
+  }
+});
+document.getElementById('venue-edit-swim-remove-btn').addEventListener('click', ()=>{
+  if(!window.confirm('Remove this swim photo and all its pins?')) return;
+  editingVenueSwimPhoto = null;
+  editingVenueSwimPins = [];
+  renderVenueEditSwimPhoto();
+});
+document.getElementById('venue-edit-swim-img').addEventListener('click', (e)=>{
+  const rect = e.currentTarget.getBoundingClientRect();
+  const x = Math.round(((e.clientX - rect.left) / rect.width) * 1000) / 10;
+  const y = Math.round(((e.clientY - rect.top) / rect.height) * 1000) / 10;
+  const label = prompt('What\'s here? (e.g. "reeds", "drop-off", "where the big carp came from")');
+  if(!label || !label.trim()) return;
+  editingVenueSwimPins.push({x, y, label: label.trim().slice(0, 60)});
+  renderVenueEditSwimPhoto();
+});
 
 function updateVenueEditCoordsLabel(){
   const el = document.getElementById('venue-edit-coords');
@@ -16346,7 +16442,9 @@ document.getElementById('venue-edit-save').addEventListener('click', async ()=>{
       latitude: editingVenueCoords ? editingVenueCoords.lat : null,
       longitude: editingVenueCoords ? editingVenueCoords.lng : null,
       bank_direction: editingVenueCoords ? editingVenueBankDirection : null,
-      bank_direction_source: editingVenueCoords ? editingVenueBankSource : null
+      bank_direction_source: editingVenueCoords ? editingVenueBankSource : null,
+      swim_photo: editingVenueSwimPhoto,
+      swim_photo_pins: editingVenueSwimPhoto && editingVenueSwimPins.length ? JSON.stringify(editingVenueSwimPins) : null
     });
     // Sessions store the venue name directly too, so keep them in step
     await sbPatch('sessions', 'venue_id=eq.'+editingVenue.id, {venue_name: newName});
@@ -16356,6 +16454,8 @@ document.getElementById('venue-edit-save').addEventListener('click', async ()=>{
     }
     document.getElementById('venue-edit-modal').close();
     editingVenue = null;
+    editingVenueSwimPhoto = null;
+    editingVenueSwimPins = [];
     await openInsights();
   }catch(e){
     console.error(e);
@@ -16369,6 +16469,8 @@ document.getElementById('venue-catches-x').addEventListener('click', ()=>{
 document.getElementById('venue-edit-x').addEventListener('click', ()=>{
   document.getElementById('venue-edit-modal').close();
   editingVenue = null;
+  editingVenueSwimPhoto = null;
+  editingVenueSwimPins = [];
 });
 
 async function openSessionEdit(sessionId){
