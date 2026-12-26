@@ -13312,9 +13312,11 @@ async function showConfirmation(entry){
   pendingEntry = entry;
   const sessionCompId = entry.caught && activeSession ? activeSession.competition_id : null;
   pendingEntryNeedsWeightConfirm = false;
+  let standingEstimate = null;
   if(sessionCompId){
     const rules = (await getCompetitionRules(sessionCompId)) || {};
     pendingEntryNeedsWeightConfirm = !!(rules.scale && (entry.photoLabels||[]).includes('scale'));
+    standingEstimate = await estimateCompetitionStanding(sessionCompId, entry);
   }
   const timeStr = new Date(entry.time).toLocaleTimeString(dateLocale(), {hour:'2-digit',minute:'2-digit',second:'2-digit'});
   const timerStr = fmt(entry.timerElapsed||0);
@@ -13344,6 +13346,10 @@ async function showConfirmation(entry){
     html += `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;">` +
       entry.photos.map(p=>`<img class="pc-photo" src="${p}" alt="Catch photo" loading="lazy" decoding="async" style="width:90px;height:90px;object-fit:cover;margin-top:0;">`).join('') +
       `</div>`;
+  }
+  if(standingEstimate){
+    const metricText = standingEstimate.metricKey === 'count' ? standingEstimate.value + ' fish' : formatWeight(standingEstimate.value);
+    html += `<p class="pc-line muted" style="margin-top:8px;">If this counts: about <b>#${standingEstimate.rank} of ${standingEstimate.total}</b> in "${escapeHtml(standingEstimate.name)}" (${metricText}) — estimate only, until the organiser checks it.</p>`;
   }
   if(pendingEntryNeedsWeightConfirm){
     html += `<label class="check-row" style="margin-top:10px;"><input type="checkbox" id="confirm-weight-matches-photo"> I checked the scale photo — it reads <b>${formatWeight(entry.scaleWeight)}</b></label>`;
@@ -20647,6 +20653,33 @@ async function computeCompetitionLeaderboard(comp, participantIds){
     });
   }
   return {stats, boards};
+}
+
+// Fourth piece of "stronger competition checks" - a rough "where would this
+// put me" estimate shown at the moment of logging a catch, before the
+// organiser has checked anything. Folds this not-yet-saved catch into the
+// current standings and reports the resulting rank. Skipped for a "biggest
+// single fish" competition tracking 2+ species, since that case has one
+// board per species rather than a single rank (see computeCompetitionLeaderboard).
+async function estimateCompetitionStanding(compId, entry){
+  const myId = getMyFishermanId();
+  if(!myId) return null;
+  try{
+    const rows = await sbGet('competitions?select=*&id=eq.'+encodeURIComponent(compId));
+    const comp = rows[0];
+    if(!comp) return null;
+    const compSpecies = compSpeciesFilters(comp);
+    if(compSpecies.length && !compSpecies.includes(entry.type)) return null; // wouldn't count toward this competition anyway
+    if(comp.metric === 'biggest_fish' && compSpecies.length > 1) return null; // per-species boards, no single rank
+    const { stats } = await computeCompetitionLeaderboard(comp, []);
+    const mine = stats.find(s=>s.id===myId) || {id: myId, name: 'You', totalWeight:0, count:0, biggest:0};
+    const projected = {...mine, totalWeight: mine.totalWeight + (entry.weight||0), count: mine.count + 1, biggest: Math.max(mine.biggest, entry.weight||0)};
+    const all = [...stats.filter(s=>s.id !== myId), projected];
+    const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+    all.sort((a,b)=> b[metricKey]-a[metricKey]);
+    const rank = all.findIndex(s=>s.id===myId) + 1;
+    return {rank, total: all.length, metricKey, value: projected[metricKey], name: comp.name};
+  }catch(e){ console.error('estimateCompetitionStanding failed', e); return null; }
 }
 
 // Approved participants only — pending requests don't compete, don't
