@@ -1198,6 +1198,9 @@
             <label>Venue</label>
             <input type="text" maxlength="100" id="plan-venue" placeholder="Where are you headed?" autocomplete="pk-venue-plan" name="pk-venue-field-plan" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
             <div id="venue-suggestion-list-plan" style="display:none;border:1px solid var(--line);border-radius:8px;margin-top:4px;overflow:hidden;"></div>
+            <button type="button" class="mini-btn" id="plan-venue-lookup" style="margin-top:6px;"><i class="ti ti-search" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Search for it</button>
+            <p class="pc-line muted" id="plan-venue-coords-label" style="margin:6px 0 0;"></p>
+            <div id="plan-venue-results" style="margin-top:6px;"></div>
           </div>
           <div class="field">
             <label>Start date</label>
@@ -11893,16 +11896,21 @@ async function cleanOrphanVenues(){
 
 // ---------- Plan your next trip ----------
 // A lighter venue resolver for planning ahead of time, away from the water:
-// matches an existing venue by name, otherwise creates one with no
-// coordinates (no GPS prompt here - you're not standing at the venue yet).
-// A venue created this way gets coordinates the normal way, the next time
+// matches an existing venue by name, otherwise creates one - with coords
+// only if `coords` was passed in (from the "Search for it" lookup, a name
+// search rather than a GPS prompt, since you're not standing at the water
+// yet). Without a match from that search, the venue still gets created with
+// no coordinates, same as before; it gets them the normal way the next time
 // a session is started there, or via Edit venue.
-async function resolveTripVenue(venueName){
+async function resolveTripVenue(venueName, coords){
   const venues = await loadMyVenues();
   const existing = findVenueByName(venues, venueName);
   if(existing) return existing;
   const venueId = uid();
-  const venueRecord = {id: venueId, owner_user_id: session.user.id, name: venueName, latitude: null, longitude: null};
+  const venueRecord = {
+    id: venueId, owner_user_id: session.user.id, name: venueName,
+    latitude: coords ? coords.lat : null, longitude: coords ? coords.lng : null
+  };
   try{ await sbPost('venues', venueRecord); }
   catch(e){ console.error(e); await offlinePut(OFFLINE_VENUE_STORE, {id: venueId, record: venueRecord}); }
   return venueRecord;
@@ -12736,6 +12744,43 @@ async function renderPlanTab(){
   });
 }
 
+// Coordinates for the venue being typed into Plan a trip, from "Search for
+// it" below - cleared whenever the name is retyped by hand, so a stale
+// search result never gets attached to a different place.
+let planVenueCoords = null;
+function updatePlanVenueCoordsLabel(){
+  const el = document.getElementById('plan-venue-coords-label');
+  if(el) el.textContent = planVenueCoords ? 'Location set — the forecast will show once this trip is within a week away.' : '';
+}
+document.getElementById('plan-venue').addEventListener('input', ()=>{
+  planVenueCoords = null;
+  updatePlanVenueCoordsLabel();
+});
+document.getElementById('plan-venue-lookup').addEventListener('click', async ()=>{
+  const query = document.getElementById('plan-venue').value.trim();
+  const results = document.getElementById('plan-venue-results');
+  if(query.length < 3){ results.innerHTML = '<div class="empty">Type at least 3 letters first.</div>'; return; }
+  results.innerHTML = '<div class="empty">Searching...</div>';
+  const places = await searchPlaces(query);
+  if(!places.length){
+    results.innerHTML = '<div class="empty">No matching place found.</div>';
+    return;
+  }
+  results.innerHTML = places.map((p,i)=>
+    `<button type="button" class="mini-btn venue-place-result" data-idx="${i}" style="display:block;width:100%;text-align:left;margin-bottom:4px;">
+      <b>${escapeHtml(p.name)}</b><br><span class="pc-line muted">${escapeHtml(p.fullName)}</span>
+    </button>`).join('');
+  results.querySelectorAll('.venue-place-result').forEach(btn=>{
+    btn.addEventListener('click', ()=>{
+      const p = places[parseInt(btn.dataset.idx,10)];
+      document.getElementById('plan-venue').value = p.name;
+      planVenueCoords = {lat: p.lat, lng: p.lng};
+      updatePlanVenueCoordsLabel();
+      results.innerHTML = '';
+    });
+  });
+});
+
 document.getElementById('plan-create-btn').addEventListener('click', async ()=>{
   const btn = document.getElementById('plan-create-btn');
   if(btn.disabled) return;
@@ -12750,12 +12795,15 @@ document.getElementById('plan-create-btn').addEventListener('click', async ()=>{
   btn.disabled = true;
   st.textContent = 'Saving...';
   try{
-    const venue = await resolveTripVenue(venueName);
+    const venue = await resolveTripVenue(venueName, planVenueCoords);
     const plan = {id: uid(), owner_user_id: session.user.id, venue_id: venue.id, venue_name: venue.name, trip_date: tripDate, return_date: returnDate, session_id: null};
     await sbPost('trip_plans', plan);
     document.getElementById('plan-venue').value = '';
     document.getElementById('plan-date').value = '';
     document.getElementById('plan-return-date').value = '';
+    document.getElementById('plan-venue-results').innerHTML = '';
+    planVenueCoords = null;
+    updatePlanVenueCoordsLabel();
     st.textContent = 'Saved.';
     pkTrack('trip_plan_created');
     setTimeout(()=> st.textContent = '', 1200);
