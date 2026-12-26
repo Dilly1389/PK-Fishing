@@ -2529,6 +2529,7 @@
     <div style="text-align:left;margin-top:10px;">
       <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-soak"> Include soak time</label>
       <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-bait"> Include bait used</label>
+      <label class="check-row" style="padding:4px 0;"><input type="checkbox" id="photo-share-include-venue"> Include venue name</label>
     </div>
     <div class="row2" style="margin-top:14px;">
       <button class="primary-btn" id="share-options-cancel" style="background:var(--khaki);color:var(--ink);">Cancel</button>
@@ -11807,9 +11808,13 @@ async function shareSessionSummaryImage(session, entries, durationMs, statusEl){
     const durationText = durationMs != null ? fmtDuration(durationMs) : null;
     const photoSrc = bestCatch ? fishPhotoSrc(bestCatch) : null;
     const photoImg = photoSrc ? await loadImageSafe(photoSrc) : null;
+    // Same opt-in preference as the single-catch share card (share-options-modal) -
+    // one "include venue" choice applies everywhere a share names a spot, off by default.
+    const includeVenue = getShareOptionPref('venue', false);
+    const venueName = includeVenue ? (session.venue_name || 'Session') : '';
     const canvas = await drawSessionSummaryImage({
       headline: durationText ? durationText + ' on the bank' : 'Session logged',
-      venueName: session.venue_name || 'Session',
+      venueName,
       fishCount: caughtCount,
       castCount: entries.length,
       bestWeightText: bestCatch ? formatWeight(bestCatch.weight) : null,
@@ -11821,10 +11826,10 @@ async function shareSessionSummaryImage(session, entries, durationMs, statusEl){
     // The link opens the full summary for a friend (or the owner); anyone
     // else just gets a "friends only" prompt with a way to ask - enforced
     // server-side by get_shared_session, not by the link being secret.
-    const shareText = caughtCount + ' fish at ' + (session.venue_name || 'the dam') + '.\n'
+    const shareText = caughtCount + ' fish' + (includeVenue ? ' at ' + venueName : '') + '.\n'
       + 'See the full summary (friends only): ' + sharedSessionLink(session.id) + '\n'
       + 'Logged on PK Fishing — pksport.co.za/pk-fishing/';
-    shareOrDownloadCanvas(canvas, 'pk-fishing-session.jpg', (session.venue_name || 'Session') + ' — PK Fishing', shareText,
+    shareOrDownloadCanvas(canvas, 'pk-fishing-session.jpg', (includeVenue ? venueName : 'Session') + ' — PK Fishing', shareText,
       (err)=>{ statusEl.textContent = err || 'Done.'; if(!err) setTimeout(()=> statusEl.textContent='', 1500); });
     pkTrack('record_image_shared', {kind: 'session_summary'});
   }catch(e){
@@ -15337,7 +15342,10 @@ async function drawCatchCardImage(opts){
   by = cardH - 100 - extraLines * 20;
   ctx.fillStyle = '#F5EAEA';
   ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
-  ctx.fillText(fitText(ctx, opts.venueName + ' · ' + opts.dateText, RECORD_IMG_W - 72), 36, by);
+  // venueName is opt-in (see share-options-modal) - omitted entirely rather
+  // than leaving a stray " · " separator with nothing in front of it.
+  const metaLine = opts.venueName ? (opts.venueName + ' · ' + opts.dateText) : opts.dateText;
+  ctx.fillText(fitText(ctx, metaLine, RECORD_IMG_W - 72), 36, by);
 
   by += 20;
   ctx.fillStyle = '#C79999';
@@ -15454,9 +15462,13 @@ async function drawSessionSummaryImage(opts){
   ctx.font = '800 34px Rockwell,"Roboto Slab",Georgia,serif';
   ctx.fillText(fitText(ctx, opts.headline, RECORD_IMG_W - padX*2 - 70), padX, yHeadline);
 
-  ctx.fillStyle = '#C98D93';
-  ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
-  ctx.fillText(fitText(ctx, opts.venueName, RECORD_IMG_W - padX*2), padX, yVenue);
+  // venueName is opt-in (see getShareOptionPref('venue', ...)) - skip the
+  // line entirely rather than drawing it blank when left out.
+  if(opts.venueName){
+    ctx.fillStyle = '#C98D93';
+    ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.fillText(fitText(ctx, opts.venueName, RECORD_IMG_W - padX*2), padX, yVenue);
+  }
 
   ctx.strokeStyle = 'rgba(255,255,255,.14)';
   ctx.lineWidth = 1;
@@ -17694,6 +17706,7 @@ function setShareOptionPref(key, on){
 (function initShareOptionCheckboxes(){
   const soakCb = document.getElementById('photo-share-include-soak');
   const baitCb = document.getElementById('photo-share-include-bait');
+  const venueCb = document.getElementById('photo-share-include-venue');
   if(soakCb){
     soakCb.checked = getShareOptionPref('soak', false);
     soakCb.addEventListener('change', ()=> setShareOptionPref('soak', soakCb.checked));
@@ -17701,6 +17714,12 @@ function setShareOptionPref(key, on){
   if(baitCb){
     baitCb.checked = getShareOptionPref('bait', false);
     baitCb.addEventListener('change', ()=> setShareOptionPref('bait', baitCb.checked));
+  }
+  if(venueCb){
+    // Off by default, same reasoning as soak/bait: a catch card meant to go
+    // out publicly shouldn't name the exact spot unless the angler chose to.
+    venueCb.checked = getShareOptionPref('venue', false);
+    venueCb.addEventListener('change', ()=> setShareOptionPref('venue', venueCb.checked));
   }
 })();
 document.getElementById('photo-modal-x').addEventListener('click', ()=>{
@@ -17778,8 +17797,10 @@ document.getElementById('photo-modal-share-btn').addEventListener('click', ()=>{
   if(!currentPhotoCatchId) return;
   const soakCb = document.getElementById('photo-share-include-soak');
   const baitCb = document.getElementById('photo-share-include-bait');
+  const venueCb = document.getElementById('photo-share-include-venue');
   if(soakCb) soakCb.checked = getShareOptionPref('soak', false);
   if(baitCb) baitCb.checked = getShareOptionPref('bait', false);
+  if(venueCb) venueCb.checked = getShareOptionPref('venue', false);
   document.getElementById('share-options-modal').showModal();
 });
 document.getElementById('share-options-cancel').addEventListener('click', ()=>{
@@ -17813,11 +17834,14 @@ document.getElementById('share-options-confirm').addEventListener('click', async
     const photoSrc = fishPhotoSrc(c);
     const photoImg = photoSrc ? await loadImageSafe(photoSrc) : null;
     const weightText = formatWeight(c.weight);
-    const venueName = venueNameRow || 'Unknown venue';
-    // Both opt-in and off by default - soak time and bait are nice detail for someone who
-    // already fishes, but not everyone wants that much on a card meant to go out publicly.
+    const venueNameFull = venueNameRow || 'Unknown venue';
+    // All three opt-in and off by default - soak time, bait and venue are nice detail
+    // for someone who already fishes, but not everyone wants that much (the exact
+    // spot included) on a card meant to go out publicly.
     const includeSoak = getShareOptionPref('soak', false) && c.timerElapsed > 0;
     const includeBait = getShareOptionPref('bait', false) && !!catchingBaitOf(c);
+    const includeVenue = getShareOptionPref('venue', false);
+    const venueName = includeVenue ? venueNameFull : '';
     const ownerUserId = (people.find(p=>p.id===ownerId) || {}).user_id;
     const baitLine = includeBait ? await formatBaitWithTypes(ownerUserId, catchingBaitOf(c)) : '';
     const canvas = await drawCatchCardImage({
@@ -17830,7 +17854,7 @@ document.getElementById('share-options-confirm').addEventListener('click', async
       soakText: includeSoak ? fmtDuration(c.timerElapsed) : null,
       bait: baitLine || null
     });
-    const shareText = (c.type || 'Catch') + ' — ' + weightText + ' at ' + venueName + '\nLogged on PK Fishing — pksport.co.za/pk-fishing/';
+    const shareText = (c.type || 'Catch') + ' — ' + weightText + (includeVenue ? ' at ' + venueName : '') + '\nLogged on PK Fishing — pksport.co.za/pk-fishing/';
     shareOrDownloadCanvas(canvas, 'pk-fishing-catch.jpg', (c.type||'Catch') + ' — PK Fishing', shareText,
       (err)=>{ st.textContent = err || 'Done.'; if(!err) setTimeout(()=> st.textContent='', 1500); });
     // No markProFeatureUsed here - the catch card is free now, so this
