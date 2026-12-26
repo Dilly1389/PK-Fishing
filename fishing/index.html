@@ -13678,6 +13678,7 @@ function buildInsightsHtml(catches, venues, sessions){
       <div><b>${formatWeight(totalWeight)}</b>total</div>
       <div><b>${biggest ? formatWeight(biggest.weight) : '—'}</b>biggest</div>
       <div><b>${fmtDuration(avgSoak)}</b>avg time in water</div>
+      ${blanks > 0 ? `<div><b>${Math.round(blanks/catches.length*100)}%</b>blank rate</div>` : ''}
     </div>`;
   overview += blanks > 0
     ? `<p class="ins-sub" style="margin:0 0 4px;">You logged ${catches.length} casts: ${caught.length} caught a fish and ${blanks} came up empty (${Math.round(caught.length/catches.length*100)}% catch rate). Rows below read “X fish from Y casts” wherever blanks are logged too.</p>`
@@ -22087,6 +22088,7 @@ function deskLocalIso(d){
 function deskRenderOverview(pane, d){
   const caught = d.catches.filter(c=>c.caught);
   const casts = d.catches.length;
+  const blanks = casts - caught.length;
   const totalW = caught.reduce((s, c)=> s + (c.weight || 0), 0);
   const biggest = caught.reduce((b, c)=> (!b || (c.weight || 0) > (b.weight || 0)) ? c : b, null);
   const rate = casts ? Math.round(caught.length / casts * 100) : 0;
@@ -22098,6 +22100,7 @@ function deskRenderOverview(pane, d){
       <div class="desk-kpi"><div class="k-label">Total weight</div><div class="k-num">${caught.length ? escapeHtml(formatWeight(totalW)) : '-'}</div><div class="k-sub">${caught.length ? 'Average ' + escapeHtml(formatWeight(totalW / caught.length)) : ''}</div></div>
       <button type="button" class="desk-kpi desk-kpi-btn" data-desk-big="1" aria-label="Biggest fish, open its photo"><div class="k-label">Biggest fish</div><div class="k-num">${biggest ? escapeHtml(formatWeight(biggest.weight)) : '-'}</div><div class="k-sub">${biggest ? escapeHtml((biggest.type || 'Unknown') + ', ' + fmtDate(biggest.time)) : ''}</div></button>
       <button type="button" class="desk-kpi desk-kpi-btn" data-desk-go="sessions" aria-label="Sessions, open them in Insights"><div class="k-label">Sessions</div><div class="k-num">${d.sessions.length}${d.sessions.length >= 50 ? '+' : ''}</div><div class="k-sub">${lastSession && lastSession.started_at ? 'Last: ' + escapeHtml(fmtDate(lastSession.started_at)) : 'None yet'}</div></button>
+      ${blanks > 0 ? `<div class="desk-kpi"><div class="k-label">Blank rate</div><div class="k-num">${Math.round(blanks/casts*100)}%</div><div class="k-sub">${blanks} blank${blanks===1?'':'s'} from ${casts} cast${casts===1?'':'s'}</div></div>` : ''}
     </div>
     <div class="desk-grid">
       <section class="desk-card"><h2>Fish caught per month</h2>${deskMonthChart(caught)}</section>
