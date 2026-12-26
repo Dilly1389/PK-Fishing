@@ -21128,10 +21128,11 @@ async function openCompetitionDetail(comp, anglerId){
         const photos = (c.photos||[]).length ? `<div class="comp-catch-photos">${c.photos.map((src,i)=>`
             <figure><img class="pc-photo" src="${src}" alt="${labels[i]==='scale' ? 'Scale photo' : 'Catch photo'}" data-catch-id="${c.id}" data-photo-index="${i}" loading="lazy" decoding="async">
             <figcaption>${labels[i]==='scale' ? 'Scale' : (labels[i]==='fish' ? 'Fish' : 'Photo')}</figcaption></figure>`).join('')}</div>` : '';
-        const buttons = (canVerify && !isPro()) ? `<div style="margin-top:10px;"><button type="button" class="mini-btn" data-comp-upgrade="Confirming and rejecting catches is a Pro organiser tool.">🔒 Pro: Confirm or Reject</button></div>` : canVerify ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+        const buttons = (canVerify && !isPro()) ? `<div style="margin-top:10px;"><button type="button" class="mini-btn" data-comp-upgrade="Confirming, rejecting and correcting the weight on catches is a Pro organiser tool.">🔒 Pro: Confirm, reject or fix weight</button></div>` : canVerify ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             ${status !== 'confirmed' ? `<button type="button" class="mini-btn" data-verify="confirmed" data-catch="${c.id}">Confirm</button>` : ''}
             ${status !== 'rejected' ? `<button type="button" class="mini-btn danger" data-verify="rejected" data-catch="${c.id}">Reject</button>` : ''}
             ${status !== 'pending' ? `<button type="button" class="mini-btn" data-verify="pending" data-catch="${c.id}">Undo</button>` : ''}
+            <button type="button" class="mini-btn" data-correct-weight="${c.id}" data-current-weight="${c.weight||0}">✏️ Fix weight</button>
           </div>` : '';
         return `<div class="profile-catch" style="text-align:left;">
             <div class="pc-head" style="${status==='rejected' ? 'text-decoration:line-through;' : ''}">${escapeHtml(c.type||'Fish')} — ${formatWeight(c.weight)}${badge}</div>
@@ -21158,6 +21159,27 @@ async function openCompetitionDetail(comp, anglerId){
             markProFeatureUsed('competition_pro_tools');
             const c = catches.find(x=> x.id === btn.dataset.catch);
             if(c) c.verificationStatus = status;
+            draw();
+          }catch(e){
+            console.error(e);
+            alert('Could not save that — ' + (e.message || 'try again') );
+            btn.disabled = false;
+          }
+        });
+      });
+      body.querySelectorAll('[data-correct-weight]').forEach(btn=>{
+        btn.addEventListener('click', async ()=>{
+          const current = Number(btn.dataset.currentWeight) || 0;
+          const input = prompt('Correct weight in kg (currently ' + formatWeight(current) + '):', current);
+          if(input === null) return;
+          const newWeight = parseFloat(String(input).replace(',', '.'));
+          if(!(newWeight >= 0)){ alert('Enter a weight of 0 or more, in kg.'); return; }
+          btn.disabled = true;
+          try{
+            await sbRpc('organiser_correct_catch_weight', {p_catch_id: btn.dataset.correctWeight, p_weight: newWeight});
+            markProFeatureUsed('competition_pro_tools');
+            const c = catches.find(x=> x.id === btn.dataset.correctWeight);
+            if(c){ c.weight = newWeight; c.verificationStatus = 'confirmed'; }
             draw();
           }catch(e){
             console.error(e);
