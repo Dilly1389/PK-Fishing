@@ -11912,11 +11912,23 @@ async function cleanOrphanVenues(){
 // search rather than a GPS prompt, since you're not standing at the water
 // yet). Without a match from that search, the venue still gets created with
 // no coordinates, same as before; it gets them the normal way the next time
-// a session is started there, or via Edit venue.
+// a session is started there, or via Edit venue. An existing venue that
+// still has no coordinates (e.g. first planned before a location was ever
+// set) gets this one applied too, rather than silently keeping it null
+// forever - that's exactly what Edit venue is for otherwise, but a planned
+// trip's own location picker shouldn't be a dead end if someone uses it here.
 async function resolveTripVenue(venueName, coords){
   const venues = await loadMyVenues();
   const existing = findVenueByName(venues, venueName);
-  if(existing) return existing;
+  if(existing){
+    if(coords && existing.latitude == null && existing.longitude == null){
+      const patch = {latitude: coords.lat, longitude: coords.lng};
+      try{ await sbPatch('venues', 'id=eq.'+existing.id, patch); }
+      catch(e){ console.error('resolveTripVenue coord patch failed', e); }
+      Object.assign(existing, patch);
+    }
+    return existing;
+  }
   const venueId = uid();
   const venueRecord = {
     id: venueId, owner_user_id: session.user.id, name: venueName,
