@@ -1198,9 +1198,20 @@
             <label>Venue</label>
             <input type="text" maxlength="100" id="plan-venue" placeholder="Where are you headed?" autocomplete="pk-venue-plan" name="pk-venue-field-plan" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
             <div id="venue-suggestion-list-plan" style="display:none;border:1px solid var(--line);border-radius:8px;margin-top:4px;overflow:hidden;"></div>
-            <button type="button" class="mini-btn" id="plan-venue-lookup" style="margin-top:6px;"><i class="ti ti-search" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Search for it</button>
-            <p class="pc-line muted" id="plan-venue-coords-label" style="margin:6px 0 0;"></p>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+              <button type="button" class="mini-btn" id="plan-venue-lookup"><i class="ti ti-search" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Search for it</button>
+              <button type="button" class="mini-btn" id="plan-venue-pin"><i class="ti ti-map-pin" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Drop a pin</button>
+              <button type="button" class="mini-btn" id="plan-venue-coords-btn"><i class="ti ti-crosshair" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Enter coordinates</button>
+            </div>
             <div id="plan-venue-results" style="margin-top:6px;"></div>
+            <div id="plan-coord-entry" style="display:none;margin-top:6px;">
+              <p class="pc-line muted" style="margin-bottom:4px;">Paste coordinates, e.g. -26.7145, 28.0912</p>
+              <div style="display:flex;gap:6px;">
+                <input type="text" maxlength="60" id="plan-coord-input" placeholder="-26.7145, 28.0912" autocomplete="pk-coords-plan" style="flex:1;" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
+                <button type="button" class="mini-btn" id="plan-coord-apply">Set</button>
+              </div>
+            </div>
+            <p class="pc-line muted" id="plan-venue-coords-label" style="margin:6px 0 0;"></p>
           </div>
           <div class="field">
             <label>Start date</label>
@@ -12763,7 +12774,7 @@ document.getElementById('plan-venue-lookup').addEventListener('click', async ()=
   results.innerHTML = '<div class="empty">Searching...</div>';
   const places = await searchPlaces(query);
   if(!places.length){
-    results.innerHTML = '<div class="empty">No matching place found.</div>';
+    results.innerHTML = '<div class="empty">No matching place found — try "Drop a pin" or "Enter coordinates" instead.</div>';
     return;
   }
   results.innerHTML = places.map((p,i)=>
@@ -12779,6 +12790,38 @@ document.getElementById('plan-venue-lookup').addEventListener('click', async ()=
       results.innerHTML = '';
     });
   });
+});
+
+// Same map used by the past-catch form and session editing - tap a spot
+// without needing to know its exact coordinates.
+document.getElementById('plan-venue-pin').addEventListener('click', ()=>{
+  openPinDrop(planVenueCoords, (coords)=>{
+    planVenueCoords = coords;
+    document.getElementById('plan-venue-results').innerHTML = '';
+    document.getElementById('plan-coord-entry').style.display = 'none';
+    updatePlanVenueCoordsLabel();
+  });
+});
+
+document.getElementById('plan-venue-coords-btn').addEventListener('click', ()=>{
+  const wrap = document.getElementById('plan-coord-entry');
+  wrap.style.display = wrap.style.display === 'none' ? 'block' : 'none';
+});
+
+document.getElementById('plan-coord-apply').addEventListener('click', ()=>{
+  const raw = document.getElementById('plan-coord-input').value.trim();
+  // Accepts "-26.7145, 28.0912" and similar, with or without the space
+  const m = raw.match(/^\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if(!m){ updatePlanVenueCoordsLabel(); document.getElementById('plan-venue-coords-label').textContent = 'Couldn\'t read that — try a format like -26.7145, 28.0912'; return; }
+  const lat = parseFloat(m[1]), lng = parseFloat(m[2]);
+  if(lat < -90 || lat > 90 || lng < -180 || lng > 180){
+    document.getElementById('plan-venue-coords-label').textContent = 'Those numbers are out of range for latitude/longitude.';
+    return;
+  }
+  planVenueCoords = {lat, lng};
+  document.getElementById('plan-venue-results').innerHTML = '';
+  document.getElementById('plan-coord-entry').style.display = 'none';
+  updatePlanVenueCoordsLabel();
 });
 
 document.getElementById('plan-create-btn').addEventListener('click', async ()=>{
@@ -12802,6 +12845,8 @@ document.getElementById('plan-create-btn').addEventListener('click', async ()=>{
     document.getElementById('plan-date').value = '';
     document.getElementById('plan-return-date').value = '';
     document.getElementById('plan-venue-results').innerHTML = '';
+    document.getElementById('plan-coord-input').value = '';
+    document.getElementById('plan-coord-entry').style.display = 'none';
     planVenueCoords = null;
     updatePlanVenueCoordsLabel();
     st.textContent = 'Saved.';
