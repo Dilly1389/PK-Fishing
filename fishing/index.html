@@ -8612,6 +8612,51 @@ async function loadVenueBaitInsights(venueId){
   }catch(e){ console.error('loadVenueBaitInsights failed', e); return []; }
 }
 
+// Same privacy-safe aggregate as loadVenueBaitInsights, grouped by species
+// instead of bait - real catches logged at this venue (or its merged
+// duplicates), never anyone's individual data.
+async function loadVenueSpeciesInsights(venueId){
+  if(!venueId) return [];
+  try{
+    const rows = await sbRpc('venue_species_insights', {p_venue_id: venueId});
+    return rows || [];
+  }catch(e){ console.error('loadVenueSpeciesInsights failed', e); return []; }
+}
+
+// "Fish to expect" for a planned trip - venue-specific shared catch history
+// when there's enough of it, falling back to the broader province species
+// range (SPECIES_GROUPS) when there isn't, clearly labelled as the lesser
+// claim it is ("confirmed in this province", not "caught at this venue").
+// South Africa only, same reason the Trip Planner's own Province field is -
+// PROVINCE_NAMES and the SPECIES_GROUPS province tags are both SA-specific.
+async function renderFishToExpectHtml(venue, speciesRows){
+  if(speciesRows && speciesRows.length){
+    return '<div class="profile-catch"><div class="pc-head">Fish to expect</div>'
+      + '<div class="pc-line muted">From other anglers who’ve logged catches here — totals only, never anyone’s individual data.</div>'
+      + speciesRows.slice(0, 8).map(r=>
+          '<div class="pc-line">' + escapeHtml(r.species) + ' — ' + r.fish + ' logged, ' + r.anglers + ' angler' + (r.anglers===1?'':'s') + '</div>'
+        ).join('')
+      + '</div>';
+  }
+  if(!venue || venue.latitude == null || venue.longitude == null) return '';
+  const person = people.find(p=>p.id===currentPersonId);
+  if(((person && person.country) || SPECIES_DEFAULT_COUNTRY) !== 'South Africa') return '';
+  const province = await lookupProvince({lat: venue.latitude, lng: venue.longitude});
+  if(!province) return '';
+  const groups = [...(SPECIES_GROUPS['South Africa'].fresh||[]), ...(SPECIES_GROUPS['South Africa'].salt||[])];
+  const names = [];
+  groups.forEach(g=> g.species.forEach(sp=>{
+    if((sp.all || (sp.p && sp.p.includes(province))) && !names.includes(sp.n)) names.push(sp.n);
+  }));
+  if(!names.length) return '';
+  const shown = names.slice(0, 15);
+  const more = names.length - shown.length;
+  return '<div class="profile-catch"><div class="pc-head">Fish to expect</div>'
+    + '<div class="pc-line muted">No shared catch history at this venue yet — species confirmed in ' + escapeHtml(province) + ':</div>'
+    + '<div class="pc-line">' + shown.map(escapeHtml).join(', ') + (more > 0 ? ' +' + more + ' more' : '') + '</div>'
+    + '</div>';
+}
+
 let tackleItemsCache = [];
 
 async function renderTackleNameSuggestions(){
@@ -12571,15 +12616,17 @@ async function openPlanDetail(planId){
   const venues = await loadMyVenues();
   const venue = venues.find(v=>v.id===plan.venue_id) || null;
 
-  const [recap, venueInsightRows, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
+  const [recap, venueInsightRows, speciesInsightRows, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
     loadVenueLastTrip(plan.venue_id),
     loadVenueBaitInsights(plan.venue_id),
+    loadVenueSpeciesInsights(plan.venue_id),
     renderPlanForecastHtml(venue, plan),
     loadPlanTicks(plan.id),
     loadKitRows(plan.id),
     loadTripPlanShares(plan.id),
     tripPlanIsPro(plan.id)
   ]);
+  const fishToExpectHtml = await renderFishToExpectHtml(venue, speciesInsightRows);
   const existingTicks = planTicks.ticks;
 
   const items = activeTackleItems();
@@ -12621,7 +12668,7 @@ async function openPlanDetail(planId){
       + '<button type="button" class="mini-btn" id="plan-detail-calendar-btn" style="margin-top:4px;">📅 Add to calendar</button></div>'
     + (hasCoords ? '<div id="plan-detail-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:14px;"></div>' : '')
     + shareSectionHtml
-    + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
+    + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
     // The Tackle box checklist and restock banner are the OWNER's own private
     // gear - a shared mate's own tackle box has nothing to do with this trip,
