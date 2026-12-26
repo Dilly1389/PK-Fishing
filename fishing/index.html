@@ -8645,6 +8645,26 @@ async function loadVenueSpeciesInsights(venueId){
   }catch(e){ console.error('loadVenueSpeciesInsights failed', e); return []; }
 }
 
+// "Is this venue actually producing right now" - the same privacy-safe
+// aggregate pattern as the bait/species insights, but windowed to the last
+// 7 days instead of all-time, since a venue's all-time stats say nothing
+// about whether it's worth going this week specifically.
+async function loadVenueRecentActivity(venueId){
+  if(!venueId) return null;
+  try{
+    const rows = await sbRpc('venue_recent_activity', {p_venue_id: venueId});
+    return (rows && rows[0]) || null;
+  }catch(e){ console.error('loadVenueRecentActivity failed', e); return null; }
+}
+function renderVenueRecentActivityHtml(row){
+  if(!row) return '';
+  const rate = row.casts ? Math.round(row.fish / row.casts * 100) : 0;
+  return '<div class="profile-catch"><div class="pc-head">Fishing well this week?</div>'
+    + '<div class="pc-line muted">From other anglers who’ve logged catches here in the last 7 days — totals only, never anyone’s individual data.</div>'
+    + '<div class="pc-line"><b>' + row.fish + ' fish</b> from ' + row.casts + ' cast' + (row.casts===1?'':'s') + ' (' + rate + '%), ' + row.anglers + ' angler' + (row.anglers===1?'':'s') + '</div>'
+    + '</div>';
+}
+
 // "Fish to expect" for a planned trip - venue-specific shared catch history
 // when there's enough of it, falling back to the broader province species
 // range (SPECIES_GROUPS) when there isn't, clearly labelled as the lesser
@@ -12642,10 +12662,11 @@ async function openPlanDetail(planId){
   const venues = await loadMyVenues();
   const venue = venues.find(v=>v.id===plan.venue_id) || null;
 
-  const [recap, venueInsightRows, speciesInsightRows, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
+  const [recap, venueInsightRows, speciesInsightRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
     loadVenueLastTrip(plan.venue_id),
     loadVenueBaitInsights(plan.venue_id),
     loadVenueSpeciesInsights(plan.venue_id),
+    loadVenueRecentActivity(plan.venue_id),
     renderPlanForecastHtml(venue, plan),
     loadPlanTicks(plan.id),
     loadKitRows(plan.id),
@@ -12653,6 +12674,7 @@ async function openPlanDetail(planId){
     tripPlanIsPro(plan.id)
   ]);
   const fishToExpectHtml = await renderFishToExpectHtml(venue, speciesInsightRows);
+  const recentActivityHtml = renderVenueRecentActivityHtml(recentActivity);
   const existingTicks = planTicks.ticks;
 
   const items = activeTackleItems();
@@ -12694,7 +12716,7 @@ async function openPlanDetail(planId){
       + '<button type="button" class="mini-btn" id="plan-detail-calendar-btn" style="margin-top:4px;">📅 Add to calendar</button></div>'
     + (hasCoords ? '<div id="plan-detail-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:14px;"></div>' : '')
     + shareSectionHtml
-    + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
+    + recentActivityHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
     // The Tackle box checklist and restock banner are the OWNER's own private
     // gear - a shared mate's own tackle box has nothing to do with this trip,
