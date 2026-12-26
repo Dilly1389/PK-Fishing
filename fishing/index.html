@@ -12640,6 +12640,83 @@ async function renderPlanDetailMap(venue){
   setTimeout(()=>{ if(planDetailMapInstance) planDetailMapInstance.invalidateSize(); }, 100);
 }
 
+// "Which way am I facing" overlay for the trip plan's map - same live
+// compass sensor as the bank-direction picker (webkitCompassHeading on
+// iOS, deviceorientationabsolute/deviceorientation elsewhere), but drawn
+// continuously on the map itself instead of a one-time picker. Placed at
+// the phone's own GPS position when available (a one-off read, not a
+// live watch - this is "which way am I looking", not turn-by-turn), or
+// at the map's current centre if location isn't available/allowed.
+let planDetailHeadingMarker = null;
+let planDetailHeadingOrientationHandler = null;
+let planDetailHeadingReadings = [];
+let planDetailHeadingUiThrottle = 0;
+let planDetailHeadingActive = false;
+
+function handlePlanDetailHeadingOrientation(e){
+  let deg = null;
+  if(e.webkitCompassHeading != null) deg = e.webkitCompassHeading;
+  else if(e.alpha != null) deg = (360 - e.alpha) % 360;
+  if(deg == null) return;
+  const now = Date.now();
+  planDetailHeadingReadings.push({deg, t: now});
+  planDetailHeadingReadings = planDetailHeadingReadings.filter(r=> now - r.t < 1000);
+  if(now - planDetailHeadingUiThrottle < 100) return;
+  planDetailHeadingUiThrottle = now;
+  const avg = Math.round(averageBearing(planDetailHeadingReadings.map(r=>r.deg)));
+  if(planDetailHeadingMarker) planDetailHeadingMarker.setIcon(bankDirectionArrowIcon(avg));
+  const status = document.getElementById('plan-detail-heading-status');
+  if(status) status.textContent = `Facing ${windDirLabel(avg)} (${avg}°)`;
+}
+
+async function startPlanDetailHeading(){
+  const btn = document.getElementById('plan-detail-heading-btn');
+  const status = document.getElementById('plan-detail-heading-status');
+  if(typeof DeviceOrientationEvent === 'undefined'){
+    if(status) status.textContent = 'Your device/browser has no compass sensor.';
+    return;
+  }
+  if(typeof DeviceOrientationEvent.requestPermission === 'function'){
+    try{
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if(perm !== 'granted'){ if(status) status.textContent = 'Compass access was not allowed.'; return; }
+    }catch(e){ console.error(e); if(status) status.textContent = 'Could not ask for compass access.'; return; }
+  }
+  if(!planDetailMapInstance) return;
+  let markerLatLng = planDetailMapInstance.getCenter();
+  if(navigator.geolocation){
+    try{
+      const pos = await new Promise((resolve, reject)=>
+        navigator.geolocation.getCurrentPosition(resolve, reject, {timeout: 5000}));
+      markerLatLng = L.latLng(pos.coords.latitude, pos.coords.longitude);
+      planDetailMapInstance.panTo(markerLatLng);
+    }catch(e){ /* no location - fall back to showing heading at the map's centre */ }
+  }
+  if(planDetailHeadingMarker){ planDetailHeadingMarker.remove(); planDetailHeadingMarker = null; }
+  planDetailHeadingReadings = [];
+  planDetailHeadingMarker = L.marker(markerLatLng, {icon: bankDirectionArrowIcon(0), interactive: false}).addTo(planDetailMapInstance);
+  planDetailHeadingOrientationHandler = handlePlanDetailHeadingOrientation;
+  window.addEventListener('deviceorientationabsolute', planDetailHeadingOrientationHandler);
+  window.addEventListener('deviceorientation', planDetailHeadingOrientationHandler);
+  planDetailHeadingActive = true;
+  if(btn) btn.textContent = '🧭 Stop showing my heading';
+  if(status) status.textContent = "Point your phone the way you're facing...";
+}
+
+function stopPlanDetailHeading(){
+  if(planDetailHeadingOrientationHandler){
+    window.removeEventListener('deviceorientationabsolute', planDetailHeadingOrientationHandler);
+    window.removeEventListener('deviceorientation', planDetailHeadingOrientationHandler);
+    planDetailHeadingOrientationHandler = null;
+  }
+  if(planDetailHeadingMarker){ planDetailHeadingMarker.remove(); planDetailHeadingMarker = null; }
+  planDetailHeadingActive = false;
+  const btn = document.getElementById('plan-detail-heading-btn');
+  const status = document.getElementById('plan-detail-heading-status');
+  if(btn) btn.textContent = "🧭 Show which way I'm facing";
+  if(status) status.textContent = '';
+}
+
 async function openPlanDetail(planId){
   const modal = document.getElementById('plan-detail-modal');
   const body = document.getElementById('plan-detail-body');
@@ -12714,7 +12791,10 @@ async function openPlanDetail(planId){
       + '<div class="field"><label>Return date (optional)</label><input type="date" id="plan-detail-return" value="' + escapeHtml(plan.return_date || '') + '"' + (isOwner ? '' : ' disabled') + '></div>'
       + '</div><div class="status" id="plan-detail-date-status"></div>'
       + '<button type="button" class="mini-btn" id="plan-detail-calendar-btn" style="margin-top:4px;">📅 Add to calendar</button></div>'
-    + (hasCoords ? '<div id="plan-detail-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:14px;"></div>' : '')
+    + (hasCoords ? '<div id="plan-detail-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:6px;"></div>'
+        + '<button type="button" class="mini-btn" id="plan-detail-heading-btn" style="margin-bottom:4px;">🧭 Show which way I\'m facing</button>'
+        + '<div class="status" id="plan-detail-heading-status" style="margin-bottom:14px;"></div>'
+      : '')
     + shareSectionHtml
     + recentActivityHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
@@ -12761,6 +12841,12 @@ async function openPlanDetail(planId){
 
   const shareUpgradeBtn = document.getElementById('plan-share-upgrade-btn');
   if(shareUpgradeBtn) shareUpgradeBtn.addEventListener('click', ()=> openUpgrade('Sharing a trip plan with mates is a Pro feature.'));
+
+  const headingBtn = document.getElementById('plan-detail-heading-btn');
+  if(headingBtn) headingBtn.addEventListener('click', ()=>{
+    if(planDetailHeadingActive) stopPlanDetailHeading();
+    else startPlanDetailHeading();
+  });
 
   const sharePicker = document.getElementById('plan-share-picker');
   if(sharePicker){
@@ -12970,6 +13056,12 @@ document.getElementById('plan-create-btn').addEventListener('click', async ()=>{
 
 document.getElementById('plan-detail-x').addEventListener('click', ()=> document.getElementById('plan-detail-modal').close());
 document.getElementById('plan-detail-delete').addEventListener('click', deleteTripPlanPrompt);
+// Covers every way the dialog can close (×, Esc, backdrop tap) so the
+// compass sensor is never left running in the background once the plan
+// detail view is gone.
+document.getElementById('plan-detail-modal').addEventListener('close', ()=>{
+  if(planDetailHeadingActive) stopPlanDetailHeading();
+});
 document.getElementById('plan-help-btn').addEventListener('click', ()=> document.getElementById('plan-help-modal').showModal());
 document.getElementById('plan-help-close').addEventListener('click', ()=> document.getElementById('plan-help-modal').close());
 
