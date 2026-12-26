@@ -1664,6 +1664,7 @@
             <p class="sub-heading">Sharing</p>
             <p class="pc-line muted">A catch card is a nice way to show off a catch outside the app. Decide whether other anglers can share your catches too, or keep that to just you.</p>
             <label class="check-row"><input type="checkbox" id="allow-mates-share-catches-pref"> Let other anglers share my catches</label>
+            <label class="check-row"><input type="checkbox" id="share-include-venue-pref"> Include the venue name on shared catch/session images by default</label>
             <button class="mini-btn" id="save-sharing-pref-btn" style="margin-top:10px;">Save</button>
             <div class="status" id="sharing-pref-status"></div>
           </div>
@@ -5761,6 +5762,8 @@ function renderAccountArea(){
       const me = myId ? people.find(p=>p.id===myId) : null;
       const cb = document.getElementById('allow-mates-share-catches-pref');
       if(cb) cb.checked = !!(me && me.allow_mates_share_catches);
+      const venueCb = document.getElementById('share-include-venue-pref');
+      if(venueCb) venueCb.checked = getShareOptionPref('venue', false);
     }
     populateMyDetails();
     makeCardCollapsible('my-details-card', 'my-details-body', 'pk_fishing_collapse_details');
@@ -7310,6 +7313,10 @@ document.getElementById('save-sharing-pref-btn').addEventListener('click', async
   const myId = getMyFishermanId();
   if(!myId) return;
   const allow = document.getElementById('allow-mates-share-catches-pref').checked;
+  // Device-local, same as the share-options-modal checkbox it mirrors - not
+  // worth a DB column for a preference this minor, and it keeps both
+  // checkboxes trivially in sync since they read/write the same key.
+  setShareOptionPref('venue', document.getElementById('share-include-venue-pref').checked);
   st.textContent = 'Saving...';
   try{
     await sbPatch('fishermen', 'id=eq.'+myId, {allow_mates_share_catches: allow});
