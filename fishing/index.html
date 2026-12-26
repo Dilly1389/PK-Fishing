@@ -1107,6 +1107,8 @@
       <div id="home-competitions" style="margin-bottom:14px;"></div>
       <div id="home-restock-banner" style="display:none;margin-bottom:14px;"></div>
 
+      <div id="home-before-you-go" style="display:none;margin-bottom:14px;"></div>
+
       <div id="home-weather" role="button" tabindex="0" style="display:none;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:14px;"></div>
 
       <div id="home-streak" style="display:none;margin-bottom:14px;"></div>
@@ -6694,6 +6696,56 @@ async function renderHomeRestockBanner(){
     </button>`;
     el.querySelector('.home-restock-link').addEventListener('click', ()=> goToTab('tackle'));
   }catch(e){ console.error('home restock banner failed', e); el.style.display = 'none'; }
+}
+
+// Maybes item 12 - a single pre-trip summary for whichever upcoming trip
+// plan is soonest (owned plans only, same as the Tackle box checklist on
+// the plan detail screen - a shared mate's plan isn't "your" packing list).
+// Pulls together pieces that already exist elsewhere rather than building
+// anything new: the forecast block from the plan detail screen, the
+// "Fishing well this week?" venue signal, and a packed-item count from the
+// same tackle checklist data trip plans already use.
+async function renderHomeBeforeYouGo(){
+  const el = document.getElementById('home-before-you-go');
+  if(!el || !isSignedIn()) return;
+  try{
+    const today = new Date().toISOString().slice(0,10);
+    const plans = (await loadTripPlans()).filter(p=> p.trip_date >= today);
+    const plan = plans[0]; // loadTripPlans already orders by trip_date ascending
+    if(!plan){ el.style.display = 'none'; el.innerHTML = ''; return; }
+
+    const venues = await loadMyVenues();
+    const venue = venues.find(v=> v.id === plan.venue_id) || null;
+
+    const daysOut = Math.round((new Date(plan.trip_date + 'T00:00') - new Date(new Date().toDateString())) / 86400000);
+    const whenLabel = daysOut <= 0 ? 'Today' : daysOut === 1 ? 'Tomorrow' : 'In ' + daysOut + ' days';
+
+    tackleItemsCache = await loadTackleItems();
+    const items = activeTackleItems();
+    const { ticks } = await loadPlanTicks(plan.id);
+    const packedCount = items.filter(it=> ticks.get(it.id)).length;
+    const packLine = items.length
+      ? `<div class="pc-line">🎒 ${packedCount} of ${items.length} packed</div>`
+      : '';
+
+    const [forecastHtml, recentActivity] = await Promise.all([
+      renderPlanForecastHtml(venue, plan),
+      venue ? loadVenueRecentActivity(plan.venue_id) : Promise.resolve(null)
+    ]);
+    const recentActivityHtml = renderVenueRecentActivityHtml(recentActivity);
+
+    el.style.display = 'block';
+    el.innerHTML = `<section class="card">
+        <p class="sub-heading" style="margin-top:0;">Before you go</p>
+        <div class="pc-line"><b>${escapeHtml(plan.venue_name)}</b> · ${whenLabel} (${escapeHtml(planDateRangeLabel(plan))})</div>
+        ${packLine}
+        ${recentActivityHtml}
+        ${forecastHtml}
+        <button type="button" class="mini-btn" id="home-before-you-go-open" style="margin-top:8px;">Open trip plan</button>
+      </section>`;
+    const openBtn = document.getElementById('home-before-you-go-open');
+    if(openBtn) openBtn.addEventListener('click', ()=> openPlanDetail(plan.id));
+  }catch(e){ console.error('renderHomeBeforeYouGo failed', e); el.style.display = 'none'; el.innerHTML = ''; }
 }
 // Free accounts: true when these shared items may be ticked "Use"; otherwise explains why not
 function canUseMoreShared(newItems){
@@ -19520,6 +19572,8 @@ async function renderHome(){
     if(weekWrapOut) weekWrapOut.style.display = 'none';
     const restockWrapOut = document.getElementById('home-restock-banner');
     if(restockWrapOut) restockWrapOut.style.display = 'none';
+    const beforeYouGoWrapOut = document.getElementById('home-before-you-go');
+    if(beforeYouGoWrapOut) beforeYouGoWrapOut.style.display = 'none';
     if(venueMapBtn) venueMapBtn.style.display = 'none';
     compWrap.innerHTML = '';
     feedWrap.innerHTML = '<div class="empty">Sign in to see what your mates are catching.</div>';
@@ -19554,6 +19608,7 @@ async function renderHome(){
   renderHomeStreak();
   renderHomeWeek();
   renderHomeRestockBanner();
+  renderHomeBeforeYouGo();
 
   // Any competitions you're in that are live right now
   try{
