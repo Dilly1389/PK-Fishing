@@ -20159,6 +20159,17 @@ async function addCompetitionParticipant(competitionId, fishermanId){
   await sbPost('competition_participants', {id: uid(), competition_id: competitionId, fisherman_id: fishermanId, status: 'approved'});
   notifyCompetitionAdd(competitionId, fishermanId);
 }
+// An entrant stepping away themselves - no organiser involvement needed,
+// same as how a pending request is rejected. Catches already logged to
+// this competition stay exactly as they are (computeCompetitionLeaderboard
+// reads by competition_id, not by current participant status), so leaving
+// only stops you appearing in standings/invite lists going forward - it
+// doesn't retroactively erase what you've already caught.
+async function leaveCompetition(competitionId){
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  await sbDelete('competition_participants', 'competition_id=eq.'+encodeURIComponent(competitionId)+'&fisherman_id=eq.'+encodeURIComponent(myId)+'&status=eq.approved');
+}
 // ---------- Competition invite links ----------
 // A shared ?join=<competitionId> link. Handled after sign-in, since we need
 // to know who is joining — if they arrive signed out, the id is held and
@@ -20814,6 +20825,8 @@ async function renderCompetitions(){
     const participantIds = await loadCompetitionParticipants(c.id);
     const canDelete = isSuperUser() || (isSignedIn() && session.user.id === c.creator_user_id);
     const canManage = isSuperUser();
+    const myCompId = getMyFishermanId();
+    const amParticipating = myCompId && participantIds.includes(myCompId);
 
     // Live standings from real catches, if the competition has a date range
     let standingsHtml = '';
@@ -20866,6 +20879,7 @@ async function renderCompetitions(){
           <button class="mini-btn" data-competition-share="${c.id}">Share live standings</button>
           <button class="mini-btn" data-competition-invite="${c.id}">Invite to join</button>
           ${canDelete ? `<button class="mini-btn" data-competition-edit="${c.id}">Edit</button>` : ''}
+          ${amParticipating ? `<button class="mini-btn danger" data-competition-leave="${c.id}">Leave competition</button>` : ''}
           ${canDelete ? `<button class="mini-btn danger" data-competition-remove="${c.id}">Delete competition</button>` : ''}
         </div>
         ${canDelete ? `<div class="competition-edit-manager" data-competition="${c.id}" style="display:none;padding-top:10px;"></div>` : ''}
@@ -20975,6 +20989,21 @@ async function renderCompetitions(){
       if(!confirmDelete('the competition "' + (comp ? comp.name : 'this competition') + '"')) return;
       await deleteCompetition(btn.dataset.competitionRemove);
       renderCompetitions();
+    });
+  });
+  el.querySelectorAll('[data-competition-leave]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const comp = comps.find(x=>x.id===btn.dataset.competitionLeave);
+      if(!confirm('Leave "' + (comp ? comp.name : 'this competition') + '"? Catches you\'ve already logged to it stay counted, but you\'ll drop off the standings and invite list going forward.')) return;
+      btn.disabled = true;
+      try{
+        await leaveCompetition(btn.dataset.competitionLeave);
+        renderCompetitions();
+      }catch(e){
+        console.error(e);
+        alert('Could not leave the competition — ' + (e.message || 'try again'));
+        btn.disabled = false;
+      }
     });
   });
   el.querySelectorAll('.competition-add-search').forEach(inp=>{
