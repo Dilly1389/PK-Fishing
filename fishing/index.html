@@ -2490,6 +2490,20 @@
         <button type="button" data-rating="5" aria-label="5 stars">★</button>
       </div>
     </div>
+    <div id="session-complete-kit-rules" style="margin-top:12px;display:none;"></div>
+    <div id="session-complete-litter" style="margin-top:12px;display:none;">
+      <label class="pc-line muted" style="display:block;margin-bottom:4px;">Litter or line left behind here?</label>
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="mini-btn" id="session-complete-litter-yes">Yes</button>
+        <button type="button" class="mini-btn" id="session-complete-litter-no">No</button>
+      </div>
+      <div id="session-complete-litter-detail" style="display:none;margin-top:8px;">
+        <textarea id="session-complete-litter-note" maxlength="500" placeholder="What did you see? (optional)" autocomplete="pk-field-34" role="presentation" data-form-type="other" autocorrect="off" spellcheck="true" style="width:100%;min-height:50px;padding:8px;border:1px solid var(--line);border-radius:8px;font-family:inherit;font-size:14px;background:var(--paper);color:var(--ink);resize:vertical;"></textarea>
+        <input type="file" accept="image/*" id="session-complete-litter-photo" style="margin-top:6px;">
+        <button type="button" class="mini-btn" id="session-complete-litter-submit" style="margin-top:6px;">Submit report</button>
+        <div class="status" id="session-complete-litter-status"></div>
+      </div>
+    </div>
     <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <button type="button" class="primary-btn" id="session-complete-share-btn" style="display:none;">Share this session</button>
       <button type="button" class="mini-btn" id="session-complete-done-btn">Done</button>
@@ -12054,6 +12068,15 @@ async function showSessionCompleteModal(session, durationMs){
     body.innerHTML = sessionCompleteBodyHtml(session.venue_name, durationMs, caughtEntries.length, entries.length, bestCatch, isPB);
     if(entries.length) document.getElementById('session-complete-share-btn').style.display = 'inline-block';
     paintSessionRatingStars(session.rating || null);
+    renderSessionKitRuleQuestions(session);
+    const litterWrap = document.getElementById('session-complete-litter');
+    if(litterWrap){
+      litterWrap.style.display = session.venue_id ? 'block' : 'none';
+      document.getElementById('session-complete-litter-detail').style.display = 'none';
+      document.getElementById('session-complete-litter-note').value = '';
+      document.getElementById('session-complete-litter-photo').value = '';
+      document.getElementById('session-complete-litter-status').textContent = '';
+    }
     const reminderHtml = await sessionConsumablesReminderHtml();
     if(reminderHtml){
       body.insertAdjacentHTML('beforeend', reminderHtml);
@@ -12087,6 +12110,86 @@ document.getElementById('session-complete-rating-stars').addEventListener('click
   sessionCompleteData.session.rating = rating;
   try{ await sbPatch('sessions', 'id=eq.'+sessionCompleteData.session.id, {rating}); }
   catch(e2){ console.error('saving session rating failed', e2); }
+});
+
+// Maybes "Per-venue kit list" - the venue-rules half of it, scoped down to
+// just the questions themselves for now (the "tie the trip checklist to
+// these answers" half is a separate, later piece). Shared across anglers
+// at the same water via venue_kit_rules_summary's cluster_id merge - the
+// same pattern venue_bait_insights/venue_recent_activity already use -
+// asked right here because this is the moment an angler actually knows
+// the answer firsthand, not a form they'd have to go looking for later.
+const KIT_RULE_QUESTIONS = [
+  {key:'bait_boat', label:'Is a bait boat allowed here?'},
+  {key:'cold_nights', label:'Do nights get cold here?'},
+  {key:'permit_required', label:'Is a permit needed here?'}
+];
+async function renderSessionKitRuleQuestions(session){
+  const wrap = document.getElementById('session-complete-kit-rules');
+  if(!wrap) return;
+  if(!session.venue_id){ wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+  wrap.style.display = 'block';
+  wrap.innerHTML = '<p class="pc-line muted">Loading venue questions...</p>';
+  let summary = [];
+  try{ summary = await sbRpc('venue_kit_rules_summary', {p_venue_id: session.venue_id}) || []; }
+  catch(e){ console.error('venue_kit_rules_summary failed', e); }
+  const countsByQuestion = {};
+  summary.forEach(r=>{ countsByQuestion[r.question_key] = r; });
+  wrap.innerHTML = '<p class="pc-line muted" style="margin-bottom:6px;">Help other anglers at this water (shared, anonymous):</p>'
+    + KIT_RULE_QUESTIONS.map(q=>{
+      const counts = countsByQuestion[q.key] || {yes_count:0, no_count:0, not_sure_count:0};
+      const btn = (answer, label, count)=> `<button type="button" class="mini-btn kit-rule-btn" data-question="${q.key}" data-answer="${answer}">${label}${count > 0 ? ' (' + count + ')' : ''}</button>`;
+      return `<div class="kit-rule-q" style="margin-bottom:8px;">
+          <div class="pc-line" style="margin-bottom:4px;">${escapeHtml(q.label)}</div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${btn('yes', 'Yes', counts.yes_count)}
+            ${btn('no', 'No', counts.no_count)}
+            ${btn('not_sure', 'Not sure', counts.not_sure_count)}
+          </div>
+        </div>`;
+    }).join('');
+  wrap.querySelectorAll('.kit-rule-btn').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      wrap.querySelectorAll('.kit-rule-btn[data-question="'+btn.dataset.question+'"]').forEach(b=> b.disabled = true);
+      try{
+        await sbRpc('set_venue_kit_rule_answer', {p_venue_id: session.venue_id, p_question_key: btn.dataset.question, p_answer: btn.dataset.answer});
+        await renderSessionKitRuleQuestions(session);
+      }catch(e){
+        console.error('set_venue_kit_rule_answer failed', e);
+        wrap.querySelectorAll('.kit-rule-btn[data-question="'+btn.dataset.question+'"]').forEach(b=> b.disabled = false);
+      }
+    });
+  });
+}
+
+// Maybes "Litter and line report" - the report-capture half (the "monthly
+// clean-up badge" half is a separate, later piece). "No" just dismisses -
+// nothing worth recording when there's nothing to report.
+document.getElementById('session-complete-litter-yes').addEventListener('click', ()=>{
+  document.getElementById('session-complete-litter-detail').style.display = 'block';
+});
+document.getElementById('session-complete-litter-no').addEventListener('click', ()=>{
+  document.getElementById('session-complete-litter').style.display = 'none';
+});
+document.getElementById('session-complete-litter-submit').addEventListener('click', async ()=>{
+  if(!sessionCompleteData) return;
+  const st = document.getElementById('session-complete-litter-status');
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  st.textContent = 'Submitting...';
+  try{
+    const photoFile = document.getElementById('session-complete-litter-photo').files[0];
+    const photoUrl = photoFile ? await uploadPhoto(photoFile) : null;
+    const note = document.getElementById('session-complete-litter-note').value.trim();
+    await sbPost('litter_reports', {
+      id: uid(), fisherman_id: myId, venue_id: sessionCompleteData.session.venue_id,
+      session_id: sessionCompleteData.session.id, photo: photoUrl, note: note || null
+    });
+    document.getElementById('session-complete-litter').style.display = 'none';
+  }catch(e){
+    console.error('litter report failed', e);
+    st.textContent = 'Could not submit: ' + (e.message || 'try again');
+  }
 });
 document.getElementById('session-complete-x').addEventListener('click', ()=>{
   document.getElementById('session-complete-modal').close();
