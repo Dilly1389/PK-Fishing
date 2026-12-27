@@ -20909,6 +20909,53 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   return {stats, boards};
 }
 
+// Maybes item 8 - a shareable WhatsApp-ready image of a competition's
+// current standings, in the SA federation style (heaviest bag / most fish /
+// biggest single fish, depending on the competition's own metric). Reuses
+// drawRecordListImage exactly as-is (same template as Reel Records' own
+// list image) rather than a new layout - the rank just gets folded into the
+// name text ("1. Angler Name") since that template has no separate rank
+// column, which keeps this a zero-risk addition for its other two callers.
+async function shareCompetitionStandingsImage(comp, statusEl){
+  statusEl.textContent = 'Preparing...';
+  try{
+    const participantIds = await loadCompetitionParticipants(comp.id);
+    const { stats, boards } = await computeCompetitionLeaderboard(comp, participantIds);
+    const metricKey = comp.metric==='catch_count' ? 'count' : (comp.metric==='biggest_fish' ? 'biggest' : 'totalWeight');
+    const metricLabel = comp.metric==='catch_count' ? 'most catches' : (comp.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
+    // A multi-species "biggest single fish" competition has one board per
+    // species rather than one rank (see computeCompetitionLeaderboard) -
+    // the image shows the first board rather than trying to pool them.
+    const board = boards ? boards[0] : null;
+    const sourceStats = board ? board.stats : stats;
+    const rows = sourceStats.slice(0, 8).map((s, i)=>{
+      if(board){
+        return {species: (i+1) + '. ' + s.name, metaLine: 'Biggest ' + board.species, weightText: formatWeight(s.biggest)};
+      }
+      if(metricKey === 'count'){
+        return {species: (i+1) + '. ' + s.name, metaLine: formatWeight(s.totalWeight) + ' total · biggest ' + formatWeight(s.biggest), weightText: s.count + ' fish'};
+      }
+      if(metricKey === 'biggest'){
+        return {species: (i+1) + '. ' + s.name, metaLine: s.count + ' fish counted', weightText: formatWeight(s.biggest)};
+      }
+      return {species: (i+1) + '. ' + s.name, metaLine: s.count + ' fish · biggest ' + formatWeight(s.biggest), weightText: formatWeight(s.totalWeight)};
+    });
+    const canvas = await drawRecordListImage({
+      title: comp.name,
+      subtitle: 'Standings · ranked by ' + (board ? ('biggest ' + board.species) : metricLabel),
+      rows,
+      footerLeft: comp.dam || 'PK Fishing competition'
+    });
+    const shareText = comp.name + ' — current standings.\nLogged on PK Fishing — pksport.co.za/pk-fishing/';
+    shareOrDownloadCanvas(canvas, 'pk-fishing-standings.jpg', comp.name + ' — Standings', shareText,
+      (err)=>{ statusEl.textContent = err || 'Done.'; if(!err) setTimeout(()=> statusEl.textContent='', 1500); });
+    pkTrack('record_image_shared', {kind: 'competition_standings'});
+  }catch(e){
+    console.error(e);
+    statusEl.textContent = 'Could not create the image: ' + (e.message || 'unknown error');
+  }
+}
+
 // Fourth piece of "stronger competition checks" - a rough "where would this
 // put me" estimate shown at the moment of logging a catch, before the
 // organiser has checked anything. Folds this not-yet-saved catch into the
@@ -21184,6 +21231,7 @@ async function renderCompetitions(){
         ${canDelete ? `<div class="competition-requests" data-competition="${c.id}" style="margin-top:10px;"></div>` : ''}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
           <button class="mini-btn" data-competition-share="${c.id}">Share live standings</button>
+          <button class="mini-btn" data-competition-share-image="${c.id}">Share standings image</button>
           <button class="mini-btn" data-competition-invite="${c.id}">Invite to join</button>
           ${canDelete ? `<button class="mini-btn" data-competition-edit="${c.id}">Edit</button>` : ''}
           ${amParticipating ? `<button class="mini-btn danger" data-competition-leave="${c.id}">Leave competition</button>` : ''}
@@ -21230,6 +21278,17 @@ async function renderCompetitions(){
         // Sharing cancelled, or clipboard blocked — show the link to copy manually
         if(e && e.name !== 'AbortError') window.prompt('Copy this link:', url);
       }
+    });
+  });
+  el.querySelectorAll('[data-competition-share-image]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const comp = comps.find(x=>x.id===btn.dataset.competitionShareImage);
+      if(!comp) return;
+      const originalText = btn.textContent;
+      btn.disabled = true;
+      await shareCompetitionStandingsImage(comp, btn);
+      btn.disabled = false;
+      setTimeout(()=>{ if(!btn.disabled) btn.textContent = originalText; }, 1500);
     });
   });
   // Pending join requests, organiser only
