@@ -11860,7 +11860,10 @@ document.getElementById('session-log-save').addEventListener('click', async ()=>
   }
 });
 
-document.getElementById('session-end-btn').addEventListener('click', async ()=>{
+// Pulled out so the Home end-of-session nudge (see sessionEndNudgeDue) can
+// trigger the exact same flow as the button on Timers, rather than a second
+// copy of it.
+async function endActiveSession(){
   if(!activeSession) return;
   if(!window.confirm('End this session?\n\nYour rods, timers and rig selections will be cleared. Logged catches are kept.')) return;
   // Next session starts fresh - a manual province pick from this one
@@ -11895,7 +11898,30 @@ document.getElementById('session-end-btn').addEventListener('click', async ()=>{
     updateOfflineBanner();
   }
   await showSessionCompleteModal(endedSession, durationMs);
-});
+}
+document.getElementById('session-end-btn').addEventListener('click', endActiveSession);
+
+// Maybes item 7's "automatic end of session" idea - a true silent/background
+// end isn't reliable in a web app (no dependable background location,
+// especially on iPhone), so this is a confirm-first nudge instead, checked
+// whenever the app is actually open (same reasoning as the weather-change
+// note above it on Home). A 48-hour grace period before the first ask
+// covers a genuine multi-day/multi-night carp session without nagging;
+// after that, dismissing with "Still here" snoozes it for 24h rather than
+// asking again the very next time the app is opened.
+function sessionEndNudgeDue(sess){
+  if(!sess || !sess.started_at) return false;
+  const now = Date.now();
+  if(now - new Date(sess.started_at).getTime() < 48*3600*1000) return false;
+  if(sess.last_still_here_at && now - new Date(sess.last_still_here_at).getTime() < 24*3600*1000) return false;
+  return true;
+}
+async function dismissSessionEndNudge(sess){
+  const now = new Date().toISOString();
+  sess.last_still_here_at = now;
+  try{ await sbPatch('sessions', 'id=eq.'+sess.id, {last_still_here_at: now}); }
+  catch(e){ console.error('dismissSessionEndNudge failed', e); }
+}
 
 // ---------- End-of-session summary (duration, fish, casts, best catch) ----------
 function sessionCompleteBodyHtml(venueName, durationMs, caughtCount, castCount, bestCatch, isPB){
@@ -19686,16 +19712,33 @@ async function renderHome(){
     const started = new Date(activeSession.started_at);
     const elapsed = Date.now() - started;
     const weatherNote = await sessionWeatherChangeNote(activeSession);
+    const nudgeDue = sessionEndNudgeDue(activeSession);
+    const nudgeHtml = nudgeDue ? `<div style="margin-top:8px;background:rgba(255,255,255,.15);border-radius:8px;padding:8px;">
+        <div style="font-size:12.5px;">Still fishing at ${escapeHtml(activeSession.venue_name || 'this venue')}? This session's been running since ${new Date(activeSession.started_at).toLocaleDateString(dateLocale(), {day:'numeric', month:'short'})}.</div>
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <button type="button" class="mini-btn" id="home-session-still-here" style="background:#fff;">Still here</button>
+          <button type="button" class="mini-btn" id="home-session-end-nudge" style="background:#fff;">End session</button>
+        </div>
+      </div>` : '';
     activeWrap.innerHTML = `
       <div style="background:var(--dam);color:#fff;border-radius:12px;padding:14px;margin-bottom:14px;">
         <div style="font-size:13px;font-weight:500;opacity:.85;">Session running</div>
         <div style="font-size:18px;font-weight:700;margin:4px 0;">${escapeHtml(activeSession.venue_name || 'Session')}</div>
         <div style="font-size:13px;opacity:.9;">${fmtDuration(elapsed)} · ${normalizeRodsCount(activeSession.rods)} rod${normalizeRodsCount(activeSession.rods)===1?'':'s'}${activeSession.peg ? ' · Peg ' + escapeHtml(activeSession.peg) : ''}</div>
         ${weatherNote}
+        ${nudgeHtml}
         <button type="button" class="mini-btn" id="home-goto-timers" style="margin-top:10px;background:#fff;">Go to Timers</button>
       </div>`;
     const gotoBtn = document.getElementById('home-goto-timers');
     if(gotoBtn) gotoBtn.addEventListener('click', ()=> goToTab('timers'));
+    const stillHereBtn = document.getElementById('home-session-still-here');
+    if(stillHereBtn) stillHereBtn.addEventListener('click', async ()=>{
+      stillHereBtn.disabled = true;
+      await dismissSessionEndNudge(activeSession);
+      renderHome();
+    });
+    const endNudgeBtn = document.getElementById('home-session-end-nudge');
+    if(endNudgeBtn) endNudgeBtn.addEventListener('click', endActiveSession);
   }else{
     startBtn.style.display = 'block';
     activeWrap.style.display = 'none';
