@@ -2415,6 +2415,12 @@
       </div>
       <div class="status" id="venue-edit-swim-status"></div>
     </div>
+    <div class="field">
+      <label>Venue poster</label>
+      <p class="pc-line muted" style="margin:0 0 8px;">A printable poster with a QR code - scanning it opens PK Fishing with this venue ready to go, for a tackle shop noticeboard or the dam gate.</p>
+      <button type="button" class="mini-btn" id="venue-edit-poster-btn">Create poster</button>
+      <div class="status" id="venue-edit-poster-status"></div>
+    </div>
     <button class="primary-btn" id="venue-edit-save">Save changes</button>
     <div class="status" id="venue-edit-status"></div>
   </div>
@@ -6370,6 +6376,7 @@ await loadTackleCategoryOptions();
     checkPendingCompetitionJoin();
     checkPendingFollow();
     checkPendingSharedSession();
+    checkPendingStartVenue();
   }catch(e){
     console.error(e);
     st.textContent = e.message || 'Could not sign in.';
@@ -17046,6 +17053,10 @@ document.getElementById('venue-edit-x').addEventListener('click', ()=>{
   editingVenueSwimPhoto = null;
   editingVenueSwimPins = [];
 });
+document.getElementById('venue-edit-poster-btn').addEventListener('click', ()=>{
+  if(!editingVenue) return;
+  shareVenuePoster(editingVenue, document.getElementById('venue-edit-poster-status'));
+});
 
 async function openSessionEdit(sessionId){
   const sessions = await loadMySessions();
@@ -20895,6 +20906,32 @@ function clearSharedSessionParam(){
 function checkPendingSharedSession(){
   if(pendingSharedSession && isSignedIn()) handleSharedSessionInvite();
 }
+
+// Maybes item 9's QR poster lands here via ?startVenue=<name> - same
+// hold-until-signed-in pattern as the join/follow/shared-session params
+// above, since someone scanning a poster for the first time needs to sign
+// up before there's anywhere to pre-fill the venue into.
+let pendingStartVenue = null;
+function clearStartVenueParam(){
+  try{
+    const url = new URL(window.location.href);
+    url.searchParams.delete('startVenue');
+    window.history.replaceState({}, '', url.toString());
+  }catch(e){}
+}
+function handleStartVenueParam(){
+  const venueName = pendingStartVenue || new URLSearchParams(window.location.search).get('startVenue');
+  if(!venueName) return;
+  if(!isSignedIn()){ pendingStartVenue = venueName; return; }
+  pendingStartVenue = null;
+  clearStartVenueParam();
+  const venueInput = document.getElementById('session-venue');
+  if(venueInput) venueInput.value = venueName;
+  goToTab('timers');
+}
+function checkPendingStartVenue(){
+  if(pendingStartVenue && isSignedIn()) handleStartVenueParam();
+}
 function sharedSessionLink(sessionId){
   const url = new URL(window.location.href);
   url.search = '';
@@ -21204,6 +21241,89 @@ async function findCompetitionPhotoDuplicates(competitionId){
     });
   }catch(e){ console.error('findCompetitionPhotoDuplicates failed', e); }
   return dupOf;
+}
+
+// Maybes item 9 - a printable poster with a QR code for a dam, tackle shop
+// or club noticeboard. Venues in this app are private per-angler (no
+// public venue page exists to link to - confirmed via venues_own_only
+// RLS), so the QR instead links back to the app itself with the venue
+// name pre-filled via a startVenue query param (see handleStartVenueParam),
+// landing a scan straight on "start a session here" rather than a dead end.
+// QR image comes from api.qrserver.com - same free, keyless, CORS-friendly
+// pattern as every other third-party service this app already uses.
+async function shareVenuePoster(venue, statusEl){
+  statusEl.textContent = 'Preparing...';
+  try{
+    const startUrl = window.location.origin + window.location.pathname + '?startVenue=' + encodeURIComponent(venue.name || '');
+    const qrUrl = 'https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=' + encodeURIComponent(startUrl);
+    const [qrImg, logo] = await Promise.all([loadImageSafe(qrUrl), loadRecordLogo()]);
+    const cx = RECORD_IMG_W / 2;
+    const { canvas, ctx } = newRecordCanvas(RECORD_IMG_H);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, RECORD_IMG_W, RECORD_IMG_H);
+    ctx.textAlign = 'center';
+
+    let y = 50;
+    const logoH = 30;
+    if(logo){
+      const logoW = (logo.naturalWidth/logo.naturalHeight) * logoH;
+      ctx.drawImage(logo, cx - logoW/2, y, logoW, logoH);
+      y += logoH + 10;
+    }
+    ctx.fillStyle = '#B3121F';
+    ctx.font = '700 13px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.fillText('PK FISHING', cx, y);
+    y += 50;
+
+    ctx.fillStyle = '#2A1414';
+    ctx.font = '700 38px Rockwell,"Roboto Slab",Georgia,serif';
+    ctx.fillText(fitText(ctx, venue.name || 'This water', RECORD_IMG_W - 80), cx, y);
+    y += 40;
+
+    if(qrImg){
+      const qrSize = 340;
+      ctx.drawImage(qrImg, cx - qrSize/2, y, qrSize, qrSize);
+      y += qrSize + 40;
+    }else{
+      y += 30;
+      ctx.fillStyle = '#9C6B6B';
+      ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+      ctx.fillText('[ QR code could not load - try again ]', cx, y);
+      y += 40;
+    }
+
+    ctx.fillStyle = '#2A1414';
+    ctx.font = '700 22px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.fillText('Scan to start fishing here', cx, y);
+    y += 26;
+    ctx.fillStyle = '#9C6B6B';
+    ctx.font = '400 14px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.fillText('Free app - log catches, see Insights, join competitions', cx, y);
+
+    const footY = RECORD_IMG_H - 36;
+    ctx.strokeStyle = '#F0D6D6';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(36, footY - 16);
+    ctx.lineTo(RECORD_IMG_W - 36, footY - 16);
+    ctx.stroke();
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#9C6B6B';
+    ctx.font = '400 11.5px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.fillText('PK Fishing', 36, footY);
+    ctx.font = '700 11.5px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText('pksport.co.za/fishing', RECORD_IMG_W - 36, footY);
+    ctx.textAlign = 'left';
+
+    const fileLabel = (venue.name || 'venue').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'venue';
+    shareOrDownloadCanvas(canvas, 'pk-fishing-poster-' + fileLabel + '.jpg', (venue.name || 'Venue') + ' - PK Fishing', '',
+      (err)=>{ statusEl.textContent = err || 'Done.'; if(!err) setTimeout(()=> statusEl.textContent='', 1500); });
+    pkTrack('record_image_shared', {kind: 'venue_poster'});
+  }catch(e){
+    console.error(e);
+    statusEl.textContent = 'Could not create the poster: ' + (e.message || 'unknown error');
+  }
 }
 
 // Maybes item 8 - a shareable WhatsApp-ready image of a competition's
@@ -23368,6 +23488,7 @@ await loadTackleCategoryOptions();
   handleCompetitionInvite();
   handleFollowInvite();
   handleSharedSessionInvite();
+  handleStartVenueParam();
   if(isSignedIn()){ await loadActiveSession(); await renderSessionUi(); }
   maybeShowInstallBanner();
   try{
