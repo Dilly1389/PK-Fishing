@@ -1680,7 +1680,27 @@
             <label class="check-row"><input type="checkbox" id="hide-catches-from-feed-pref"> Don't show my catches in the Feed at all (yours included, in your own Feed view)</label>
             <button class="mini-btn" id="save-sharing-pref-btn" style="margin-top:10px;">Save</button>
             <div class="status" id="sharing-pref-status"></div>
-            <p class="pc-line muted" style="margin-top:12px;">Your other privacy controls: <a href="#export-csv-card" class="privacy-jump-link">export your data</a> or <a href="#danger-zone-card" class="privacy-jump-link">delete everything</a>, below.</p>
+            <p class="pc-line muted" style="margin-top:12px;">Your other privacy controls: <a href="#export-csv-card" class="privacy-jump-link">export your data</a>, your <a href="#angler-page-card" class="privacy-jump-link">Angler page</a>, or <a href="#danger-zone-card" class="privacy-jump-link">delete everything</a>, below.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="angler-page-card" style="display:none;">
+        <h2>Angler page</h2>
+        <p class="pc-line muted">An opt-in public page others can view without signing in - personal bests, venues fished, and a photo album. Off by default.</p>
+        <label class="check-row"><input type="checkbox" id="angler-page-enabled-pref"> Make my Angler page public</label>
+        <div id="angler-page-sections" style="margin-top:8px;display:none;">
+          <label class="check-row"><input type="checkbox" id="angler-page-show-pbs-pref"> Show personal bests</label>
+          <label class="check-row"><input type="checkbox" id="angler-page-show-venues-pref"> Show venues fished</label>
+          <label class="check-row"><input type="checkbox" id="angler-page-show-photos-pref"> Show photo album</label>
+        </div>
+        <button class="mini-btn" id="save-angler-page-pref-btn" style="margin-top:10px;">Save</button>
+        <div class="status" id="angler-page-pref-status"></div>
+        <div id="angler-page-link-wrap" style="display:none;margin-top:10px;">
+          <p class="pc-line muted" style="margin-bottom:4px;">Your page link:</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="angler-page-link" readonly style="flex:1;min-width:180px;">
+            <button type="button" class="mini-btn" id="angler-page-copy-btn">Copy</button>
           </div>
         </div>
       </section>
@@ -5859,6 +5879,22 @@ function renderAccountArea(){
       const feedCb = document.getElementById('hide-catches-from-feed-pref');
       if(feedCb) feedCb.checked = !!(me && me.hide_catches_from_feed);
     }
+    const anglerPageCard = document.getElementById('angler-page-card');
+    if(anglerPageCard){
+      anglerPageCard.style.display = 'block';
+      const apMyId = getMyFishermanId();
+      const apMe = apMyId ? people.find(p=>p.id===apMyId) : null;
+      const enabledCb = document.getElementById('angler-page-enabled-pref');
+      enabledCb.checked = !!(apMe && apMe.angler_page_enabled);
+      document.getElementById('angler-page-show-pbs-pref').checked = !apMe || apMe.angler_page_show_pbs !== false;
+      document.getElementById('angler-page-show-venues-pref').checked = !apMe || apMe.angler_page_show_venues !== false;
+      document.getElementById('angler-page-show-photos-pref').checked = !apMe || apMe.angler_page_show_photos !== false;
+      document.getElementById('angler-page-sections').style.display = enabledCb.checked ? 'block' : 'none';
+      document.getElementById('angler-page-link-wrap').style.display = enabledCb.checked ? 'block' : 'none';
+      if(enabledCb.checked && apMyId){
+        document.getElementById('angler-page-link').value = window.location.origin + window.location.pathname + '?view=angler&id=' + apMyId;
+      }
+    }
     populateMyDetails();
     makeCardCollapsible('my-details-card', 'my-details-body', 'pk_fishing_collapse_details');
     makeCardCollapsible('reel-records-settings-card', 'reel-records-settings-body', 'pk_fishing_collapse_reelrecords');
@@ -6552,7 +6588,7 @@ document.getElementById('sign-out-btn').addEventListener('click', async ()=>{
 // ---------- Data layer (backed by Supabase) ----------
 async function loadPeople(){
   try{
-    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo&order=name.asc');
+    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,angler_page_enabled,angler_page_show_pbs,angler_page_show_venues,angler_page_show_photos,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo&order=name.asc');
     clearDbError();
     // Keep a local copy so the app still knows who everyone is when offline
     try{ localStorage.setItem('pk_fishing_people_cache', JSON.stringify(people)); }catch(e){}
@@ -7474,6 +7510,52 @@ document.getElementById('save-sharing-pref-btn').addEventListener('click', async
   }catch(e){
     console.error(e);
     st.textContent = 'Could not save: ' + (e.message || 'unknown error');
+  }
+});
+
+// Maybes "Shareable Angler page" - the toggle shows/hides the sub-sections
+// and link live, before Save, so it's obvious what turning it on will
+// actually reveal rather than a silent setting.
+document.getElementById('angler-page-enabled-pref').addEventListener('change', ()=>{
+  const on = document.getElementById('angler-page-enabled-pref').checked;
+  document.getElementById('angler-page-sections').style.display = on ? 'block' : 'none';
+  document.getElementById('angler-page-link-wrap').style.display = on ? 'block' : 'none';
+  const myId = getMyFishermanId();
+  if(on && myId) document.getElementById('angler-page-link').value = window.location.origin + window.location.pathname + '?view=angler&id=' + myId;
+});
+document.getElementById('save-angler-page-pref-btn').addEventListener('click', async ()=>{
+  const st = document.getElementById('angler-page-pref-status');
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  const enabled = document.getElementById('angler-page-enabled-pref').checked;
+  const showPbs = document.getElementById('angler-page-show-pbs-pref').checked;
+  const showVenues = document.getElementById('angler-page-show-venues-pref').checked;
+  const showPhotos = document.getElementById('angler-page-show-photos-pref').checked;
+  st.textContent = 'Saving...';
+  try{
+    await sbPatch('fishermen', 'id=eq.'+myId, {
+      angler_page_enabled: enabled, angler_page_show_pbs: showPbs,
+      angler_page_show_venues: showVenues, angler_page_show_photos: showPhotos
+    });
+    const me2 = people.find(p=>p.id===myId);
+    if(me2){ me2.angler_page_enabled = enabled; me2.angler_page_show_pbs = showPbs; me2.angler_page_show_venues = showVenues; me2.angler_page_show_photos = showPhotos; }
+    st.textContent = 'Saved.';
+    setTimeout(()=> st.textContent='', 1200);
+  }catch(e){
+    console.error(e);
+    st.textContent = 'Could not save: ' + (e.message || 'unknown error');
+  }
+});
+document.getElementById('angler-page-copy-btn').addEventListener('click', async ()=>{
+  const btn = document.getElementById('angler-page-copy-btn');
+  const input = document.getElementById('angler-page-link');
+  try{
+    await navigator.clipboard.writeText(input.value);
+    const original = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(()=> btn.textContent = original, 1600);
+  }catch(e){
+    input.select();
   }
 });
 
@@ -22646,6 +22728,10 @@ document.getElementById('lb-filter-type').addEventListener('change', renderLeade
 // Init
 const IS_SPECTATOR = new URLSearchParams(window.location.search).get('view') === 'spectator';
 const SPECTATOR_COMP_ID = new URLSearchParams(window.location.search).get('comp');
+// Maybes "Shareable Angler page" - same public, no-sign-in-needed pattern
+// as the competition spectator view above, just a different id param.
+const IS_ANGLER_PAGE = new URLSearchParams(window.location.search).get('view') === 'angler';
+const ANGLER_PAGE_ID = new URLSearchParams(window.location.search).get('id');
 
 // Live page for one competition, shown to anyone with the link. Only what is
 // safe for the public: standings, catches and photos, never locations or tackle.
@@ -22785,6 +22871,60 @@ async function renderSpectatorCatches(comp){
       : '';
   }catch(e){
     console.error('Spectator catches failed', e);
+  }
+}
+
+// Maybes "Shareable Angler page" - reuses the same public leaderboard
+// panel/container the competition spectator view above already repurposes,
+// just with different content. get_angler_page() does all the privacy
+// work server-side (returns null for a disabled page, omits any section
+// the angler didn't opt into) - this just renders whatever comes back.
+async function renderAnglerPagePublic(fishermanId){
+  const el = document.getElementById('leaderboard-list');
+  const heading = document.querySelector('#panel-leaderboard h2');
+  if(!el) return;
+  if(!fishermanId){ el.innerHTML = '<div class="empty">No angler specified.</div>'; return; }
+  el.innerHTML = '<div class="empty">Loading...</div>';
+  try{
+    const page = await sbRpc('get_angler_page', {p_fisherman_id: fishermanId});
+    if(!page){
+      if(heading) heading.textContent = 'Angler page';
+      el.innerHTML = '<div class="empty">This angler hasn\'t made their page public.</div>';
+      return;
+    }
+    if(heading) heading.textContent = page.name || 'Angler page';
+    let html = `<div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">${avatarHtml({name:page.name, avatar_url:page.avatarUrl}, 56)}<h3 style="margin:0;">${escapeHtml(page.name||'Angler')}</h3></div>`;
+
+    const hasPbs = page.personalBests && page.personalBests.length;
+    const hasVenues = page.venues && page.venues.length;
+    const hasPhotos = page.photos && page.photos.length;
+
+    if(hasPbs){
+      html += '<p class="sub-heading">Personal bests</p><ul class="ins-list">' +
+        page.personalBests.map(pb=> `<li class="ins-row"><div class="ins-row-top"><div class="ins-main"><b>${escapeHtml(pb.species)}</b></div><div class="ins-side"><b>${formatWeight(pb.weight)}</b></div></div></li>`).join('') +
+        '</ul>';
+    }
+    if(hasVenues){
+      html += '<p class="sub-heading" style="margin-top:14px;">Venues fished</p><p class="pc-line">' + page.venues.map(v=>escapeHtml(v)).join(' · ') + '</p>';
+    }
+    if(hasPhotos){
+      const byYear = {};
+      page.photos.forEach(p=>{ const y = p.year || 'Undated'; (byYear[y] = byYear[y] || []).push(p); });
+      const years = Object.keys(byYear).sort((a,b)=> b-a);
+      html += '<p class="sub-heading" style="margin-top:14px;">Photo album</p>';
+      years.forEach(y=>{
+        html += `<p class="ins-sub" style="margin:8px 0 4px;color:var(--ink);"><b>${escapeHtml(String(y))}</b></p>
+          <div style="display:flex;flex-wrap:wrap;gap:6px;">` +
+          byYear[y].map(p=> `<img class="pc-photo" src="${escapeHtml(p.url)}" alt="${escapeHtml(p.species||'Catch')}" loading="lazy" decoding="async" style="width:90px;height:90px;object-fit:cover;margin-top:0;">`).join('') +
+          `</div>`;
+      });
+    }
+    if(!hasPbs && !hasVenues && !hasPhotos) html += '<div class="empty">Nothing to show yet.</div>';
+    html += '<p class="pc-line muted" style="margin-top:16px;">Shared from PK Fishing — <a href="https://pksport.co.za/fishing" target="_blank" rel="noopener">pksport.co.za/fishing</a></p>';
+    el.innerHTML = html;
+  }catch(e){
+    console.error('renderAnglerPagePublic failed', e);
+    el.innerHTML = '<div class="empty">Could not load this page.</div>';
   }
 }
 
@@ -23425,6 +23565,18 @@ document.getElementById('desk-bell').addEventListener('click', ()=> document.get
       await renderLeaderboard();
       setInterval(renderLeaderboard, 30000);
     }
+    return;
+  }
+  if(IS_ANGLER_PAGE){
+    document.body.classList.add('spectator-mode');
+    const subtitle = document.querySelector('header.top p');
+    document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+    document.getElementById('panel-leaderboard').classList.add('active');
+    document.querySelectorAll('#panel-leaderboard .field, #lb-following-wrap, #lb-following-hint, #refresh-lb-btn')
+      .forEach(elm=> elm.style.display = 'none');
+    if(subtitle) subtitle.textContent = 'Angler page';
+    await renderAnglerPagePublic(ANGLER_PAGE_ID);
     return;
   }
   // A Google sign-in — or a password reset link — lands back here with
