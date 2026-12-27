@@ -479,6 +479,9 @@
     cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;
   }
   .photo-star.active{background:#F2C14E;color:#3a2a00;}
+  .rating-stars{display:flex;gap:2px;}
+  .rating-stars button{background:none;border:none;font-size:26px;line-height:1;cursor:pointer;color:var(--line);padding:2px;}
+  .rating-stars button.on{color:#F2C14E;}
   .pc-photo{max-width:100%;border-radius:10px;margin-top:8px;display:block;border:1px solid var(--line);cursor:pointer;}
   .photo-label-tag{
     position:absolute;left:4px;bottom:4px;padding:1px 7px;border-radius:999px;
@@ -2477,6 +2480,16 @@
     <button type="button" id="session-complete-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
     <h3 style="margin-top:0;">Session complete</h3>
     <div id="session-complete-body" style="text-align:left;"></div>
+    <div style="margin-top:10px;text-align:left;">
+      <label class="pc-line muted" style="display:block;margin-bottom:2px;">Rate this session (private, just for your own Insights)</label>
+      <div class="rating-stars" id="session-complete-rating-stars" role="group" aria-label="Rate this session, 1 to 5 stars">
+        <button type="button" data-rating="1" aria-label="1 star">★</button>
+        <button type="button" data-rating="2" aria-label="2 stars">★</button>
+        <button type="button" data-rating="3" aria-label="3 stars">★</button>
+        <button type="button" data-rating="4" aria-label="4 stars">★</button>
+        <button type="button" data-rating="5" aria-label="5 stars">★</button>
+      </div>
+    </div>
     <div style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
       <button type="button" class="primary-btn" id="session-complete-share-btn" style="display:none;">Share this session</button>
       <button type="button" class="mini-btn" id="session-complete-done-btn">Done</button>
@@ -12040,6 +12053,7 @@ async function showSessionCompleteModal(session, durationMs){
     sessionCompleteData = {session, entries, durationMs, bestCatch, isPB};
     body.innerHTML = sessionCompleteBodyHtml(session.venue_name, durationMs, caughtEntries.length, entries.length, bestCatch, isPB);
     if(entries.length) document.getElementById('session-complete-share-btn').style.display = 'inline-block';
+    paintSessionRatingStars(session.rating || null);
     const reminderHtml = await sessionConsumablesReminderHtml();
     if(reminderHtml){
       body.insertAdjacentHTML('beforeend', reminderHtml);
@@ -12055,6 +12069,25 @@ async function showSessionCompleteModal(session, durationMs){
     sessionCompleteData = null;
   }
 }
+// Maybes item 11 - a private 1-5 rating, set right when a session ends
+// (the one place this modal is shown), stored on the session itself and
+// read back later as an Insights breakdown (see buildInsightsHtml's
+// "Session rating" table). Paints every star up to and including the
+// chosen one, same convention as any star rating.
+function paintSessionRatingStars(rating){
+  document.querySelectorAll('#session-complete-rating-stars button').forEach(btn=>{
+    btn.classList.toggle('on', rating != null && parseInt(btn.dataset.rating, 10) <= rating);
+  });
+}
+document.getElementById('session-complete-rating-stars').addEventListener('click', async (e)=>{
+  const btn = e.target.closest('button[data-rating]');
+  if(!btn || !sessionCompleteData) return;
+  const rating = parseInt(btn.dataset.rating, 10);
+  paintSessionRatingStars(rating);
+  sessionCompleteData.session.rating = rating;
+  try{ await sbPatch('sessions', 'id=eq.'+sessionCompleteData.session.id, {rating}); }
+  catch(e2){ console.error('saving session rating failed', e2); }
+});
 document.getElementById('session-complete-x').addEventListener('click', ()=>{
   document.getElementById('session-complete-modal').close();
 });
@@ -14311,6 +14344,25 @@ function buildInsightsHtml(catches, venues, sessions){
     }
   })();
 
+  // Maybes item 11 - the rating lives on the session, not the catch, so this
+  // needs a sessionId -> rating lookup rather than reading straight off `c`
+  // the way every other groupStats keyFn here does.
+  let ratingHtml = '';
+  (function(){
+    const rateById = {};
+    (sessions||[]).forEach(s=>{ if(s.rating) rateById[s.id] = s.rating; });
+    const ratingBands = ['1 star', '2 stars', '3 stars', '4 stars', '5 stars'];
+    const ratingKey = c=>{
+      const r = c.sessionId ? rateById[c.sessionId] : null;
+      return r ? [ratingBands[r-1]] : [];
+    };
+    const rows = groupStats(ratingKey, {casts:true, order:ratingBands});
+    if(!rows.length) return;
+    ratingHtml = isPro() ? statTable('Session rating', rows,
+      'How you rated the session this catch (or blank) happened in - rate a session when it ends, from the Session complete screen.')
+      : insLocked('Session rating');
+  })();
+
   // Banded, so 42m and 45m group together
   const distBands = ['Under 20m', '20–40m', '40–60m', '60–80m', '80m+'];
   const castDistanceHtml = statTable('Cast distance', groupStats(c=>{
@@ -14440,6 +14492,7 @@ function buildInsightsHtml(catches, venues, sessions){
     {key:'moon', label:'Moon Phase', html: moonPhaseHtml},
     {key:'pressure', label:'Pressure', html: pressureHtml},
     {key:'distance', label:'Cast Distance', html: castDistanceHtml},
+    {key:'rating', label:'Session Rating', html: ratingHtml},
     {key:'rods', label:'Rods', html: rodsHtml},
     {key:'spots', label:'Rod Spots', html: rodSpotsHtml},
     {key:'venues', label:'Venues', html: venuesHtml}
