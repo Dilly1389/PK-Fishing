@@ -473,6 +473,12 @@
     background:var(--dam);color:#fff;border:2px solid var(--card-bg);font-size:12px;line-height:1;
     cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;
   }
+  .photo-star{
+    position:absolute;top:-6px;left:-6px;width:20px;height:20px;border-radius:50%;
+    background:rgba(0,0,0,.55);color:#fff;border:2px solid var(--card-bg);font-size:12px;line-height:1;
+    cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;
+  }
+  .photo-star.active{background:#F2C14E;color:#3a2a00;}
   .pc-photo{max-width:100%;border-radius:10px;margin-top:8px;display:block;border:1px solid var(--line);cursor:pointer;}
   .photo-label-tag{
     position:absolute;left:4px;bottom:4px;padding:1px 7px;border-radius:999px;
@@ -4823,6 +4829,7 @@ let editingCatchId = null;
 let editCaught = false;
 let editPhotos = [];
 let editPhotoLabels = [];
+let editCoverPhoto = null;
 let editPhotosOnly = false;
 let editingCatchObj = null;
 
@@ -4844,6 +4851,7 @@ function openEditCatch(catchId, catchObj){
   editCaught = !!c.caught;
   editPhotos = (c.photos || []).slice();
   editPhotoLabels = (c.photoLabels || []).slice();
+  editCoverPhoto = c.coverPhoto || null;
 
   // Use whoever actually owns this catch's species list, not the editor's —
   // matters when an admin is editing someone else's catch
@@ -4895,12 +4903,22 @@ function renderEditPhotoPreview(){
       preview.innerHTML = entries.map(({src, i})=>`
         <div class="photo-thumb-wrap">
           <img class="pc-photo" src="${src}" alt="Catch photo" loading="lazy" decoding="async">
+          <button type="button" class="photo-star${editCoverPhoto === src ? ' active' : ''}" data-index="${i}" title="${editCoverPhoto === src ? 'Cover photo - tap to unset' : 'Set as cover photo'}">${editCoverPhoto === src ? '★' : '☆'}</button>
           <button type="button" class="photo-remove" data-index="${i}">×</button>
         </div>`).join('');
+      preview.querySelectorAll('.photo-star').forEach(btn=>{
+        btn.addEventListener('click', (e)=>{
+          e.stopPropagation();
+          const idx = parseInt(btn.dataset.index, 10);
+          editCoverPhoto = (editCoverPhoto === editPhotos[idx]) ? null : editPhotos[idx];
+          renderEditPhotoPreview();
+        });
+      });
       preview.querySelectorAll('.photo-remove').forEach(btn=>{
         btn.addEventListener('click', (e)=>{
           e.stopPropagation();
           const idx = parseInt(btn.dataset.index, 10);
+          if(editCoverPhoto === editPhotos[idx]) editCoverPhoto = null;
           editPhotos.splice(idx, 1);
           editPhotoLabels.splice(idx, 1);
           renderEditPhotoPreview();
@@ -4965,12 +4983,13 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
     c.type = editCaught ? typeValue : '';
     c.weight = editCaught ? (parseFloat(document.getElementById('edit-catch-weight').value) || 0) : 0;
   }
-  { const o = orderPhotosFishFirst(editPhotos, editPhotoLabels); c.photos = editCaught ? o.photos : []; c.photoLabels = editCaught ? o.photoLabels : []; }
+  c.coverPhoto = editCaught ? editCoverPhoto : null;
+  { const o = orderPhotosFishFirst(editPhotos, editPhotoLabels, c.coverPhoto); c.photos = editCaught ? o.photos : []; c.photoLabels = editCaught ? o.photoLabels : []; }
 
   const st = document.getElementById('edit-catch-status');
   st.textContent = 'Saving...';
   try{
-    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels)};
+    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), cover_photo: c.coverPhoto};
     if(!editPhotosOnly){
       patch.caught = c.caught; patch.hook = c.hook; patch.fish_type = c.type; patch.weight = c.weight;
     }
@@ -9250,9 +9269,10 @@ function mapCatchRow(c){
     likes: c.likes || 0,
     shareCount: c.share_count || 0,
     netWeight: c.net_weight ?? null,
-    verificationStatus: c.verification_status || 'pending'
+    verificationStatus: c.verification_status || 'pending',
+    coverPhoto: c.cover_photo || null
   };
-  { const o = orderPhotosFishFirst(entry.photos, entry.photoLabels); entry.photos = o.photos; entry.photoLabels = entry.photoLabels.length ? o.photoLabels : []; }
+  { const o = orderPhotosFishFirst(entry.photos, entry.photoLabels, entry.coverPhoto); entry.photos = o.photos; entry.photoLabels = entry.photoLabels.length ? o.photoLabels : []; }
   if(c.weather_temp != null || c.weather_wind_speed != null || c.weather_pressure != null || c.weather_precipitation != null || c.weather_pressure_change != null){
     entry.weather = {
       temp: c.weather_temp ?? null, windSpeed: c.weather_wind_speed ?? null, windDir: c.weather_wind_dir ?? null,
@@ -13643,10 +13663,17 @@ function renderProfilePhotoGrid(entries, filterType){
 
 // Fish photos first, scale photos after, however they were uploaded. Photos with
 // no label (older catches) count as fish. Stable, so same-kind photos keep their order.
-function orderPhotosFishFirst(photos, labels){
+// coverPhoto (optional) is a manually-starred override (see the photo-star
+// control on Edit catch) - when set, that photo wins the front slot over
+// the fish/scale sort rather than just falling out of it on the next save.
+function orderPhotosFishFirst(photos, labels, coverPhoto){
   photos = photos || []; labels = labels || [];
   const idx = photos.map((p,i)=>i);
   idx.sort((a,b)=>{
+    if(coverPhoto){
+      const ca = photos[a] === coverPhoto ? 0 : 1, cb = photos[b] === coverPhoto ? 0 : 1;
+      if(ca !== cb) return ca - cb;
+    }
     const sa = labels[a] === 'scale' ? 1 : 0, sb = labels[b] === 'scale' ? 1 : 0;
     return sa - sb || a - b;
   });
