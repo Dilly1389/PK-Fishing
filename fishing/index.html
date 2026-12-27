@@ -3941,6 +3941,19 @@ let currentProvince = null;
 let provinceResolvedForKey = null;
 // Parallel to pendingPhotos[rod] - "fish" or "scale" per photo, same index
 let pendingPhotoLabels = {};
+// A photo's content hash, keyed by its own uploaded URL rather than kept as
+// a parallel array - that way it survives reordering (orderPhotosFishFirst)
+// and removal (splicing pendingPhotos) without needing to keep a second
+// array in lockstep with them. Populated at upload time and whenever a
+// catch loads from the DB (see mapCatchRow), so it's available either way
+// a photo's URL is encountered. Used only for the competition duplicate-
+// photo check (see findCompetitionPhotoDuplicates).
+const photoHashByUrl = {};
+async function sha256Hex(blob){
+  const buf = await blob.arrayBuffer();
+  const digest = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(digest)].map(b=> b.toString(16).padStart(2,'0')).join('');
+}
 // undefined = follow the auto rule (expanded while idle, collapsed once
 // running); true/false = an explicit manual toggle, cleared again on the
 // next Start/Reset so a temporary "let me check the rig" peek while running
@@ -4988,11 +5001,16 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
   }
   c.coverPhoto = editCaught ? editCoverPhoto : null;
   { const o = orderPhotosFishFirst(editPhotos, editPhotoLabels, c.coverPhoto); c.photos = editCaught ? o.photos : []; c.photoLabels = editCaught ? o.photoLabels : []; }
+  // Edit catch never adds a new photo, only removes one - every surviving
+  // URL already has its hash in the cache (populated at upload time, or
+  // from the DB by mapCatchRow when this catch was loaded), so this just
+  // carries each one forward in the new order rather than losing it.
+  c.photoHashes = c.photos.map(url=> photoHashByUrl[url] || null);
 
   const st = document.getElementById('edit-catch-status');
   st.textContent = 'Saving...';
   try{
-    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), cover_photo: c.coverPhoto};
+    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), photo_hashes: JSON.stringify(c.photoHashes), cover_photo: c.coverPhoto};
     if(!editPhotosOnly){
       patch.caught = c.caught; patch.hook = c.hook; patch.fish_type = c.type; patch.weight = c.weight;
     }
@@ -5327,6 +5345,7 @@ function buildCatchPayload(personId, entry){
     rod_note: entry.rodNote || null,
     photos: JSON.stringify(entry.photos || []),
     photo_labels: JSON.stringify(entry.photoLabels || []),
+    photo_hashes: JSON.stringify(entry.photoHashes || []),
     latitude: entry.latitude != null ? entry.latitude : null,
     longitude: entry.longitude != null ? entry.longitude : null,
     venue_id: entry.venueId || null,
@@ -9281,7 +9300,15 @@ function mapCatchRow(c){
     verificationStatus: c.verification_status || 'pending',
     coverPhoto: c.cover_photo || null
   };
+  // Repopulate the hash cache from the DB so an edit later (possibly after
+  // a reload, when the in-memory cache from upload time is long gone)
+  // still has the right hash to carry forward for whichever photos remain.
+  {
+    const hashes = c.photo_hashes ? (typeof c.photo_hashes === 'string' ? JSON.parse(c.photo_hashes) : c.photo_hashes) : [];
+    entry.photos.forEach((url,i)=>{ if(hashes[i]) photoHashByUrl[url] = hashes[i]; });
+  }
   { const o = orderPhotosFishFirst(entry.photos, entry.photoLabels, entry.coverPhoto); entry.photos = o.photos; entry.photoLabels = entry.photoLabels.length ? o.photoLabels : []; }
+  entry.photoHashes = entry.photos.map(url=> photoHashByUrl[url] || null);
   if(c.weather_temp != null || c.weather_wind_speed != null || c.weather_pressure != null || c.weather_precipitation != null || c.weather_pressure_change != null){
     entry.weather = {
       temp: c.weather_temp ?? null, windSpeed: c.weather_wind_speed ?? null, windDir: c.weather_wind_dir ?? null,
@@ -10406,6 +10433,8 @@ function attachRodCardHandlers(){
       if(!file){ return; }
       try{
         const url = await uploadPhoto(file);
+        try{ photoHashByUrl[url] = await sha256Hex(file); }
+        catch(e){ console.error('photo hash failed', e); }
         if(!pendingPhotos[rod]) pendingPhotos[rod] = [];
         if(!pendingPhotoLabels[rod]) pendingPhotoLabels[rod] = [];
         pendingPhotos[rod].push(url);
@@ -13463,6 +13492,7 @@ function buildCatchEntry(rod){
     photos: caught ? orderPhotosFishFirst(pendingPhotos[rod], pendingPhotoLabels[rod]).photos : [],
     photoLabels: caught ? orderPhotosFishFirst(pendingPhotos[rod], pendingPhotoLabels[rod]).photoLabels : []
   };
+  entry.photoHashes = entry.photos.map(url=> photoHashByUrl[url] || null);
   for(let n=1; n<=MAX_HOOKS; n++){
     entry['hook'+n] = notes['hook'+n] || '';
   }
@@ -20909,6 +20939,33 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   return {stats, boards};
 }
 
+// Maybes item 10 - a cheap version of Dare to Fish's fuller fake-detection:
+// flags the same photo submitted twice in one competition, not a general
+// fraud detector. Every competition catch's photos were already hashed at
+// upload time (see photoHashByUrl/sha256Hex) and persisted in photo_hashes -
+// this just looks across every catch in the competition (any angler, not
+// only the one being reviewed) for a hash that appears more than once, and
+// reports the SECOND (later) catch as the one to flag, crediting the first
+// sighting as the original. Organiser-only: this is the one place that
+// looks across anglers rather than at just the one being reviewed.
+async function findCompetitionPhotoDuplicates(competitionId){
+  const dupOf = {};
+  try{
+    const rows = await sbGet('catches?select=id,fisherman_id,time,photo_hashes&caught=eq.true&competition_id=eq.'+encodeURIComponent(competitionId)+'&order=time.asc');
+    const seen = {};
+    rows.forEach(c=>{
+      let hashes = [];
+      try{ hashes = c.photo_hashes ? JSON.parse(c.photo_hashes) : []; }catch(e){}
+      hashes.filter(Boolean).forEach(h=>{
+        const earlier = seen[h];
+        if(earlier && earlier.catchId !== c.id && !dupOf[c.id]) dupOf[c.id] = earlier;
+        if(!seen[h]) seen[h] = {catchId: c.id, fishermanId: c.fisherman_id, time: c.time};
+      });
+    });
+  }catch(e){ console.error('findCompetitionPhotoDuplicates failed', e); }
+  return dupOf;
+}
+
 // Maybes item 8 - a shareable WhatsApp-ready image of a competition's
 // current standings, in the SA federation style (heaviest bag / most fish /
 // biggest single fish, depending on the competition's own metric). Reuses
@@ -21540,6 +21597,9 @@ async function openCompetitionDetail(comp, anglerId){
     }
     const angSpecies = compSpeciesFilters(comp);
     if(angSpecies.length) catches = catches.filter(c=> angSpecies.includes(c.type));
+    // Cross-angler, so only computed for the organiser - a regular angler
+    // has no business seeing which of some other angler's catches matched.
+    const dupMap = canVerify ? await findCompetitionPhotoDuplicates(comp.id) : {};
 
     const draw = ()=>{
       const counted = catches.filter(c=> c.verificationStatus !== 'rejected');
@@ -21556,9 +21616,11 @@ async function openCompetitionDetail(comp, anglerId){
         const netLine = c.netWeight > 0
           ? `<p class="pc-line" style="text-align:left;">Net ${formatWeight(c.netWeight)} · scale should read <b>${formatWeight((c.weight||0) + c.netWeight)}</b></p>`
           : (canVerify ? '<p class="pc-line muted" style="text-align:left;">No net weight entered</p>' : '');
+        const dup = dupMap[c.id];
         const warnings = canVerify ? [
           comp.require_fish_photo && !hasFish ? 'No fish photo' : '',
-          comp.require_scale_photo && !hasScale ? 'No scale photo' : ''
+          comp.require_scale_photo && !hasScale ? 'No scale photo' : '',
+          dup ? 'Possible duplicate photo — also used by ' + escapeHtml(nameOf(dup.fishermanId)) + ' on ' + escapeHtml(fmtCatchWhen(new Date(dup.time).getTime(), true)) : ''
         ].filter(Boolean).map(w=>`<p class="ver-warn" style="text-align:left;">⚠ ${w}</p>`).join('') : '';
         const photos = (c.photos||[]).length ? `<div class="comp-catch-photos">${c.photos.map((src,i)=>`
             <figure><img class="pc-photo" src="${src}" alt="${labels[i]==='scale' ? 'Scale photo' : 'Catch photo'}" data-catch-id="${c.id}" data-photo-index="${i}" loading="lazy" decoding="async">
