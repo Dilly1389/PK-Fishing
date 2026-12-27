@@ -21054,8 +21054,10 @@ function renderCompetitionSelectedPills(){
 }
 
 // Inline edit form for a competition — creator or admin only
+let compEditSponsorLogoUrl = null;
 function renderCompetitionEditForm(comp, containerEl){
   if(!comp) return;
+  compEditSponsorLogoUrl = comp.sponsor_logo_url || null;
   containerEl.innerHTML = `
     <div class="row2">
       <div class="field">
@@ -21104,9 +21106,74 @@ function renderCompetitionEditForm(comp, containerEl){
     ${isPro() ? '' : '<p class="pc-line muted">Compulsory photos are a Pro organiser tool. Existing rules stay as they are.</p>'}
     <label class="check-row"><input type="checkbox" class="comp-edit-require-fish" ${comp.require_fish_photo ? 'checked' : ''} ${isPro() ? '' : 'disabled'}> Photo of the fish is compulsory</label>
     <label class="check-row"><input type="checkbox" class="comp-edit-require-scale" ${comp.require_scale_photo ? 'checked' : ''} ${isPro() ? '' : 'disabled'}> Photo of the scale is compulsory</label>
+    <p class="sub-heading">Sponsor</p>
+    <p class="pc-line muted">A small logo and link on the public spectator standings page - and the report a sponsor actually asks for: how many people saw it.</p>
+    <div class="field">
+      <label>Sponsor logo</label>
+      <input type="file" accept="image/*" class="comp-edit-sponsor-logo-input" style="display:none;">
+      <div class="comp-edit-sponsor-logo-preview" style="margin:6px 0;">${compEditSponsorLogoUrl ? `<img src="${escapeHtml(compEditSponsorLogoUrl)}" alt="Sponsor logo" style="max-height:50px;border-radius:6px;">` : ''}</div>
+      <button type="button" class="mini-btn comp-edit-sponsor-logo-btn">${compEditSponsorLogoUrl ? 'Change logo' : 'Add logo'}</button>
+      ${compEditSponsorLogoUrl ? '<button type="button" class="mini-btn comp-edit-sponsor-logo-remove">Remove logo</button>' : ''}
+      <div class="status comp-edit-sponsor-logo-status"></div>
+    </div>
+    <div class="field">
+      <label>Sponsor link (optional)</label>
+      <input type="text" maxlength="300" class="comp-edit-sponsor-link" value="${escapeHtml(comp.sponsor_link_url||'')}" placeholder="https://..." autocomplete="pk-field-33" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
+    </div>
+    <p class="pc-line muted" id="comp-edit-sponsor-report">Sponsor report: loading...</p>
     <button class="primary-btn comp-edit-save">Save changes</button>
     <div class="status comp-edit-status"></div>
   `;
+  loadCompetitionParticipants(comp.id).then(ids=>{
+    const reportEl = containerEl.querySelector('#comp-edit-sponsor-report');
+    if(!reportEl) return;
+    const views = comp.sponsor_views || 0;
+    const clicks = comp.sponsor_clicks || 0;
+    reportEl.textContent = 'Sponsor report: ' + ids.length + ' angler' + (ids.length===1?'':'s') + ' took part · '
+      + views + ' spectator page view' + (views===1?'':'s')
+      + (comp.sponsor_link_url ? ' · ' + clicks + ' link click' + (clicks===1?'':'s') : '');
+  });
+  // Updates the preview/buttons in place rather than re-running this whole
+  // function - a full re-render would re-read comp.sponsor_logo_url (the
+  // stale value from before this upload) back into compEditSponsorLogoUrl
+  // at the top of the function, silently discarding what was just picked.
+  const sponsorPreview = containerEl.querySelector('.comp-edit-sponsor-logo-preview');
+  const sponsorLogoBtn = containerEl.querySelector('.comp-edit-sponsor-logo-btn');
+  function wireSponsorRemoveButton(btn){
+    btn.addEventListener('click', ()=>{
+      compEditSponsorLogoUrl = null;
+      if(sponsorPreview) sponsorPreview.innerHTML = '';
+      if(sponsorLogoBtn) sponsorLogoBtn.textContent = 'Add logo';
+      btn.remove();
+    });
+  }
+  const existingRemoveBtn = containerEl.querySelector('.comp-edit-sponsor-logo-remove');
+  if(existingRemoveBtn) wireSponsorRemoveButton(existingRemoveBtn);
+  const sponsorLogoInput = containerEl.querySelector('.comp-edit-sponsor-logo-input');
+  sponsorLogoBtn.addEventListener('click', ()=> sponsorLogoInput.click());
+  sponsorLogoInput.addEventListener('change', async ()=>{
+    const file = sponsorLogoInput.files[0];
+    if(!file) return;
+    const st = containerEl.querySelector('.comp-edit-sponsor-logo-status');
+    st.textContent = 'Uploading...';
+    try{
+      compEditSponsorLogoUrl = await uploadPhoto(file, {maxDim: 400, quality: 0.9});
+      if(sponsorPreview) sponsorPreview.innerHTML = `<img src="${escapeHtml(compEditSponsorLogoUrl)}" alt="Sponsor logo" style="max-height:50px;border-radius:6px;">`;
+      sponsorLogoBtn.textContent = 'Change logo';
+      if(!containerEl.querySelector('.comp-edit-sponsor-logo-remove')){
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'mini-btn comp-edit-sponsor-logo-remove';
+        removeBtn.textContent = 'Remove logo';
+        sponsorLogoBtn.insertAdjacentElement('afterend', removeBtn);
+        wireSponsorRemoveButton(removeBtn);
+      }
+      st.textContent = 'Uploaded - tap Save changes to keep it.';
+    }catch(e){
+      console.error(e);
+      st.textContent = 'Could not upload: ' + (e.message || 'try again');
+    }
+  });
   containerEl.querySelectorAll('.comp-edit-metric-toggle button').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       containerEl.querySelector('.comp-edit-metric').value = btn.dataset.metric;
@@ -21138,7 +21205,9 @@ function renderCompetitionEditForm(comp, containerEl){
         fish_type_filter: null,
         fish_type_filters: editedSpecies.length ? editedSpecies.join(',') : null,
         require_fish_photo: containerEl.querySelector('.comp-edit-require-fish').checked,
-        require_scale_photo: containerEl.querySelector('.comp-edit-require-scale').checked
+        require_scale_photo: containerEl.querySelector('.comp-edit-require-scale').checked,
+        sponsor_logo_url: compEditSponsorLogoUrl,
+        sponsor_link_url: containerEl.querySelector('.comp-edit-sponsor-link').value.trim() || null
       });
       if(isPro() && (containerEl.querySelector('.comp-edit-require-fish').checked || containerEl.querySelector('.comp-edit-require-scale').checked)) markProFeatureUsed('competition_pro_tools');
       delete competitionRulesCache[comp.id];
@@ -22117,10 +22186,16 @@ function renderSpectatorHeader(){
     : (live ? 'Ends in ' + specSpan(endAt - now) : 'Starts in ' + specSpan(startAt - now));
   const ago = Math.max(0, Math.round((Date.now() - specState.updatedAt) / 1000));
   const agoText = ago < 5 ? 'just now' : (ago < 60 ? ago + 's ago' : Math.floor(ago / 60) + 'm ago');
+  const sponsorHtml = comp.sponsor_logo_url
+    ? (comp.sponsor_link_url
+        ? `<a class="spec-sponsor-logo" href="${escapeHtml(comp.sponsor_link_url)}" target="_blank" rel="noopener"><img src="${escapeHtml(comp.sponsor_logo_url)}" alt="Sponsor" style="max-height:40px;"></a>`
+        : `<img class="spec-sponsor-logo" src="${escapeHtml(comp.sponsor_logo_url)}" alt="Sponsor" style="max-height:40px;">`)
+    : '';
   el.innerHTML = `
     <div class="spec-top"><span class="spec-badge ${ended ? 'done' : (live ? 'live' : 'soon')}">${badge}</span><span class="spec-timing">${escapeHtml(timing)}</span></div>
     <p class="pc-line muted">${escapeHtml(comp.dam || 'No venue set')} · ${escapeHtml(fmtDate(startAt))} – ${escapeHtml(fmtDate(endAt))} · ranked by ${specMetricLabel(comp)}${compSpeciesFilters(comp).length ? ' · ' + escapeHtml(compSpeciesFilters(comp).join(', ')) + ' only' : ''}</p>
-    <p class="pc-line muted">Updated ${agoText}</p>`;
+    <p class="pc-line muted">Updated ${agoText}</p>
+    ${sponsorHtml ? `<div style="margin-top:8px;">${sponsorHtml}</div>` : ''}`;
 }
 
 function specRowHtml(comp, s, rank){
@@ -22159,6 +22234,10 @@ function renderSpectatorDetails(){
   });
 }
 
+// Tracks which competition's spectator view has already had its page-load
+// view counted this visit - compared against, never reset mid-visit, so
+// the 30s auto-refresh never re-counts the same visitor.
+let spectatorSponsorViewCounted = null;
 function toggleSpectatorAngler(row){
   const fid = row.dataset.fid;
   specState.open = specState.open === fid ? null : fid;
@@ -22227,6 +22306,12 @@ async function renderSpectatorCompetition(compId){
       el.innerHTML = '<div class="empty">Competition not found.</div>';
       return;
     }
+    // Once per page load, not once per 30s refresh - a sponsor report counts
+    // page loads, not re-renders of the same visit.
+    if(spectatorSponsorViewCounted !== compId){
+      spectatorSponsorViewCounted = compId;
+      sbRpc('increment_competition_sponsor_view', {p_id: compId}).catch(e=> console.error('sponsor view count failed', e));
+    }
     const participantIds = await loadCompetitionParticipants(compId);
     const { stats, boards } = await computeCompetitionLeaderboard(comp, participantIds);
 
@@ -22255,6 +22340,13 @@ async function renderSpectatorCompetition(compId){
       el.addEventListener('keydown', e => {
         const row = e.target.closest && e.target.closest('.spec-click');
         if(row && (e.key === 'Enter' || e.key === ' ')){ e.preventDefault(); toggleSpectatorAngler(row); }
+      });
+      // Delegated because renderSpectatorHeader rebuilds #spec-header's
+      // innerHTML every second (for the "Updated Ns ago" countdown), which
+      // would otherwise detach a directly-attached listener within a second.
+      el.addEventListener('click', e => {
+        const logo = e.target.closest('.spec-sponsor-logo');
+        if(logo && specState.comp) sbRpc('increment_competition_sponsor_click', {p_id: specState.comp.id}).catch(err=> console.error('sponsor click count failed', err));
       });
     }
     if(!document.getElementById('spec-header')){
