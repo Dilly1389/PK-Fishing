@@ -9294,6 +9294,8 @@ function mapCatchRow(c){
     // fine, every reader treats a missing/short-of-photos labels array as
     // "no label for this one" rather than an error.
     photoLabels: c.photo_labels ? (typeof c.photo_labels === 'string' ? JSON.parse(c.photo_labels) : c.photo_labels) : [],
+    latitude: c.latitude ?? null,
+    longitude: c.longitude ?? null,
     likes: c.likes || 0,
     shareCount: c.share_count || 0,
     netWeight: c.net_weight ?? null,
@@ -16351,7 +16353,7 @@ document.getElementById('competitions-help-close').addEventListener('click', ()=
 let pastCatchCoords = null;
 
 // ---------- Setting a venue location manually ----------
-let pinDropMap = null, pinDropMarker = null, pinDropChoice = null;
+let pinDropMap = null, pinDropMarker = null, pinDropChoice = null, pinDropRadiusCircle = null;
 
 document.getElementById('past-catch-venue-coords').addEventListener('click', ()=>{
   const wrap = document.getElementById('past-catch-coord-entry');
@@ -16379,7 +16381,13 @@ document.getElementById('past-catch-coord-apply').addEventListener('click', ()=>
 // onConfirm receives the chosen {lat, lng}.
 let pinDropOnConfirm = null;
 
-async function openPinDrop(startCoords, onConfirm){
+// radiusM (optional) draws a circle of that size around the chosen pin,
+// so a call site with its own distance tolerance - currently just the
+// competition zone-check radius - can show what that distance actually
+// looks like against the real venue, rather than a number with no sense
+// of scale. Omitted entirely for every other caller (venue/session/past-
+// catch pins), which have no radius concept.
+async function openPinDrop(startCoords, onConfirm, radiusM){
   pinDropOnConfirm = onConfirm;
   document.getElementById('pin-drop-modal').showModal();
   document.getElementById('pin-drop-readout').textContent = 'No spot chosen yet.';
@@ -16391,7 +16399,7 @@ async function openPinDrop(startCoords, onConfirm){
     document.getElementById('pin-drop-readout').textContent = 'The map could not load. Check your connection and try again.';
     return;
   }
-  if(pinDropMap){ pinDropMap.remove(); pinDropMap = null; pinDropMarker = null; }
+  if(pinDropMap){ pinDropMap.remove(); pinDropMap = null; pinDropMarker = null; pinDropRadiusCircle = null; }
 
   // Start somewhere sensible — the venue's existing spot, another venue,
   // current position, or a wide view of South Africa as a last resort
@@ -16412,12 +16420,17 @@ async function openPinDrop(startCoords, onConfirm){
     document.getElementById('pin-drop-readout').textContent =
       `Currently: ${startCoords.lat.toFixed(4)}, ${startCoords.lng.toFixed(4)} — tap to move it`;
     document.getElementById('pin-drop-confirm').disabled = false;
+    if(radiusM) pinDropRadiusCircle = L.circle([startCoords.lat, startCoords.lng], {radius: radiusM, color:'#B3121F', weight:1.5, fillOpacity:0.08}).addTo(pinDropMap);
   }
 
   pinDropMap.on('click', (e)=>{
     pinDropChoice = {lat: e.latlng.lat, lng: e.latlng.lng};
     if(pinDropMarker) pinDropMarker.remove();
     pinDropMarker = L.marker([e.latlng.lat, e.latlng.lng]).addTo(pinDropMap);
+    if(radiusM){
+      if(pinDropRadiusCircle) pinDropRadiusCircle.remove();
+      pinDropRadiusCircle = L.circle([e.latlng.lat, e.latlng.lng], {radius: radiusM, color:'#B3121F', weight:1.5, fillOpacity:0.08}).addTo(pinDropMap);
+    }
     document.getElementById('pin-drop-readout').textContent =
       `Chosen: ${e.latlng.lat.toFixed(4)}, ${e.latlng.lng.toFixed(4)}`;
     document.getElementById('pin-drop-confirm').disabled = false;
@@ -21112,9 +21125,12 @@ function renderCompetitionSelectedPills(){
 
 // Inline edit form for a competition — creator or admin only
 let compEditSponsorLogoUrl = null;
+let compEditZoneLat = null, compEditZoneLng = null;
 function renderCompetitionEditForm(comp, containerEl){
   if(!comp) return;
   compEditSponsorLogoUrl = comp.sponsor_logo_url || null;
+  compEditZoneLat = comp.latitude ?? null;
+  compEditZoneLng = comp.longitude ?? null;
   containerEl.innerHTML = `
     <div class="row2">
       <div class="field">
@@ -21163,6 +21179,22 @@ function renderCompetitionEditForm(comp, containerEl){
     ${isPro() ? '' : '<p class="pc-line muted">Compulsory photos are a Pro organiser tool. Existing rules stay as they are.</p>'}
     <label class="check-row"><input type="checkbox" class="comp-edit-require-fish" ${comp.require_fish_photo ? 'checked' : ''} ${isPro() ? '' : 'disabled'}> Photo of the fish is compulsory</label>
     <label class="check-row"><input type="checkbox" class="comp-edit-require-scale" ${comp.require_scale_photo ? 'checked' : ''} ${isPro() ? '' : 'disabled'}> Photo of the scale is compulsory</label>
+    <p class="sub-heading">Zone check</p>
+    <p class="pc-line muted">Flags a catch to you (not the angler) if it was logged too far from this competition's own location - uses the GPS already captured with every catch, nothing new for anglers to turn on.</p>
+    <div class="field">
+      <label>Competition location</label>
+      <div class="comp-edit-zone-readout pc-line muted">${compEditZoneLat!=null ? ('Set — ' + compEditZoneLat.toFixed(4) + ', ' + compEditZoneLng.toFixed(4)) : 'Not set — zone check is off until this is set'}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <button type="button" class="mini-btn comp-edit-zone-pin-btn">Drop a pin</button>
+        <button type="button" class="mini-btn comp-edit-zone-gps-btn">Use my location now</button>
+        ${compEditZoneLat!=null ? '<button type="button" class="mini-btn comp-edit-zone-clear-btn">Clear</button>' : ''}
+      </div>
+      <div class="status comp-edit-zone-status"></div>
+    </div>
+    <div class="field">
+      <label>Zone radius (metres)</label>
+      <input type="number" min="50" max="20000" step="50" class="comp-edit-zone-radius" value="${comp.zone_radius_m || 1500}">
+    </div>
     <p class="sub-heading">Sponsor</p>
     <p class="pc-line muted">A small logo and link on the public spectator standings page - and the report a sponsor actually asks for: how many people saw it.</p>
     <div class="field">
@@ -21190,6 +21222,44 @@ function renderCompetitionEditForm(comp, containerEl){
       + views + ' spectator page view' + (views===1?'':'s')
       + (comp.sponsor_link_url ? ' · ' + clicks + ' link click' + (clicks===1?'':'s') : '');
   });
+  // Same in-place-update reasoning as the sponsor logo block below - a full
+  // re-render would re-read comp.latitude/longitude (stale) back into
+  // compEditZoneLat/Lng at the top of the function.
+  const zoneReadout = containerEl.querySelector('.comp-edit-zone-readout');
+  const zoneClearBtnWrap = containerEl.querySelector('.comp-edit-zone-pin-btn').parentElement;
+  function updateZoneReadout(){
+    if(zoneReadout) zoneReadout.textContent = compEditZoneLat != null
+      ? ('Set — ' + compEditZoneLat.toFixed(4) + ', ' + compEditZoneLng.toFixed(4))
+      : 'Not set — zone check is off until this is set';
+    const existingClear = containerEl.querySelector('.comp-edit-zone-clear-btn');
+    if(compEditZoneLat != null && !existingClear){
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'mini-btn comp-edit-zone-clear-btn';
+      clearBtn.textContent = 'Clear';
+      clearBtn.addEventListener('click', ()=>{ compEditZoneLat = null; compEditZoneLng = null; updateZoneReadout(); });
+      zoneClearBtnWrap.appendChild(clearBtn);
+    }else if(compEditZoneLat == null && existingClear){
+      existingClear.remove();
+    }
+  }
+  containerEl.querySelector('.comp-edit-zone-pin-btn').addEventListener('click', ()=>{
+    const radiusM = parseInt(containerEl.querySelector('.comp-edit-zone-radius').value, 10) || 1500;
+    openPinDrop(compEditZoneLat != null ? {lat: compEditZoneLat, lng: compEditZoneLng} : null, (coords)=>{
+      compEditZoneLat = coords.lat; compEditZoneLng = coords.lng; updateZoneReadout();
+    }, radiusM);
+  });
+  containerEl.querySelector('.comp-edit-zone-gps-btn').addEventListener('click', async ()=>{
+    const st = containerEl.querySelector('.comp-edit-zone-status');
+    st.textContent = 'Getting your location...';
+    const coords = await capturePosition();
+    if(!coords){ st.textContent = 'Could not get a location - try Drop a pin instead.'; return; }
+    compEditZoneLat = coords.lat; compEditZoneLng = coords.lng;
+    updateZoneReadout();
+    st.textContent = '';
+  });
+  { const existingClear = containerEl.querySelector('.comp-edit-zone-clear-btn'); if(existingClear) existingClear.addEventListener('click', ()=>{ compEditZoneLat = null; compEditZoneLng = null; updateZoneReadout(); }); }
+
   // Updates the preview/buttons in place rather than re-running this whole
   // function - a full re-render would re-read comp.sponsor_logo_url (the
   // stale value from before this upload) back into compEditSponsorLogoUrl
@@ -21264,7 +21334,10 @@ function renderCompetitionEditForm(comp, containerEl){
         require_fish_photo: containerEl.querySelector('.comp-edit-require-fish').checked,
         require_scale_photo: containerEl.querySelector('.comp-edit-require-scale').checked,
         sponsor_logo_url: compEditSponsorLogoUrl,
-        sponsor_link_url: containerEl.querySelector('.comp-edit-sponsor-link').value.trim() || null
+        sponsor_link_url: containerEl.querySelector('.comp-edit-sponsor-link').value.trim() || null,
+        latitude: compEditZoneLat,
+        longitude: compEditZoneLng,
+        zone_radius_m: parseInt(containerEl.querySelector('.comp-edit-zone-radius').value, 10) || 1500
       });
       if(isPro() && (containerEl.querySelector('.comp-edit-require-fish').checked || containerEl.querySelector('.comp-edit-require-scale').checked)) markProFeatureUsed('competition_pro_tools');
       delete competitionRulesCache[comp.id];
@@ -21617,10 +21690,19 @@ async function openCompetitionDetail(comp, anglerId){
           ? `<p class="pc-line" style="text-align:left;">Net ${formatWeight(c.netWeight)} · scale should read <b>${formatWeight((c.weight||0) + c.netWeight)}</b></p>`
           : (canVerify ? '<p class="pc-line muted" style="text-align:left;">No net weight entered</p>' : '');
         const dup = dupMap[c.id];
+        // Maybes item 7 - uses the GPS already captured with every catch
+        // (capturePosition in buildCatchEntry), so this needed nothing new
+        // from the angler - just a location and radius on the competition
+        // itself (see renderCompetitionEditForm's "Zone check" section).
+        const zoneDistanceKm = (comp.latitude != null && c.latitude != null)
+          ? distanceMeters({lat: comp.latitude, lng: comp.longitude}, {lat: c.latitude, lng: c.longitude}) / 1000
+          : null;
+        const outsideZone = zoneDistanceKm != null && zoneDistanceKm * 1000 > (comp.zone_radius_m || 1500);
         const warnings = canVerify ? [
           comp.require_fish_photo && !hasFish ? 'No fish photo' : '',
           comp.require_scale_photo && !hasScale ? 'No scale photo' : '',
-          dup ? 'Possible duplicate photo — also used by ' + escapeHtml(nameOf(dup.fishermanId)) + ' on ' + escapeHtml(fmtCatchWhen(new Date(dup.time).getTime(), true)) : ''
+          dup ? 'Possible duplicate photo — also used by ' + escapeHtml(nameOf(dup.fishermanId)) + ' on ' + escapeHtml(fmtCatchWhen(new Date(dup.time).getTime(), true)) : '',
+          outsideZone ? 'Logged ' + zoneDistanceKm.toFixed(1) + 'km from the competition venue' : (comp.latitude != null && c.latitude == null ? 'No location recorded for this catch' : '')
         ].filter(Boolean).map(w=>`<p class="ver-warn" style="text-align:left;">⚠ ${w}</p>`).join('') : '';
         const photos = (c.photos||[]).length ? `<div class="comp-catch-photos">${c.photos.map((src,i)=>`
             <figure><img class="pc-photo" src="${src}" alt="${labels[i]==='scale' ? 'Scale photo' : 'Catch photo'}" data-catch-id="${c.id}" data-photo-index="${i}" loading="lazy" decoding="async">
