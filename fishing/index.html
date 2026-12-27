@@ -10582,6 +10582,31 @@ function weekWasBadWeather(data, weekStart){
   return badDays >= Math.ceil(idxs.length / 2);
 }
 
+// Maybes item 17, deliberately scoped down - a true push notification mid-
+// session would need a whole Web Push setup (service worker, permission
+// flow, a backend trigger to fire it while the app isn't even open), which
+// is a lot of new infrastructure for this one feature. Checking when the
+// app is actually open covers the common case for far less engineering:
+// most anglers glance at their phone several times during a session anyway,
+// and this fires the moment they do.
+async function sessionWeatherChangeNote(sess){
+  if(!sess || !sess.start_weather || !sess.venue_id) return '';
+  try{
+    const venues = await loadMyVenues();
+    const v = venues.find(x=> x.id === sess.venue_id);
+    if(!v || v.latitude == null) return '';
+    const now = await fetchWeather(v.latitude, v.longitude);
+    if(!now) return '';
+    const start = sess.start_weather;
+    const changes = [];
+    if(!start.stormRisk && now.stormRisk) changes.push(now.hailRisk ? 'hail risk has appeared' : 'storm risk has appeared');
+    if(start.windSpeed != null && now.windSpeed != null && (now.windSpeed - start.windSpeed) >= 15) changes.push('wind has picked up to ' + fmtWind(now.windSpeed));
+    if(start.temp != null && now.temp != null && Math.abs(now.temp - start.temp) >= 8) changes.push((now.temp > start.temp ? 'warmed up to ' : 'dropped to ') + fmtTemp(now.temp));
+    if(!changes.length) return '';
+    return '<div style="margin-top:8px;font-size:12.5px;opacity:.95;">⚠️ Since you started: ' + escapeHtml(changes.join(', ')) + '.</div>';
+  }catch(e){ console.error('sessionWeatherChangeNote failed', e); return ''; }
+}
+
 // Sunrise-Sunset.org — free, no API key, CORS-enabled for direct client-side
 // calls, same reasoning that led us to Open-Meteo over a keyed provider.
 // Covers sun AND moon times/phase/illumination plus golden hour, which
@@ -11219,6 +11244,15 @@ async function renderSessionWeather(){
     const sunMoon = combineSunMoon(weather, rawSunMoon);
     weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, bankDirection, fetchedAt: Date.now()};
     sessionWeatherMapOpen = false;
+    // First real reading for this session - freeze it as "what we expected
+    // when we started", so a later reading can be compared against it (see
+    // the Home weather-change note). Only once per session: a reload mid-
+    // session must not reset this to "now".
+    if(weather && !activeSession.start_weather){
+      const snapshot = {temp: weather.temp, windSpeed: weather.windSpeed, stormRisk: !!weather.stormRisk, hailRisk: !!weather.hailRisk};
+      activeSession.start_weather = snapshot;
+      sbPatch('sessions', 'id=eq.'+activeSession.id, {start_weather: snapshot}).catch(e=> console.error('saving start_weather failed', e));
+    }
   }
 
   const {weather, moon, bankDirection} = weatherCache;
@@ -19624,11 +19658,13 @@ async function renderHome(){
     activeWrap.style.display = 'block';
     const started = new Date(activeSession.started_at);
     const elapsed = Date.now() - started;
+    const weatherNote = await sessionWeatherChangeNote(activeSession);
     activeWrap.innerHTML = `
       <div style="background:var(--dam);color:#fff;border-radius:12px;padding:14px;margin-bottom:14px;">
         <div style="font-size:13px;font-weight:500;opacity:.85;">Session running</div>
         <div style="font-size:18px;font-weight:700;margin:4px 0;">${escapeHtml(activeSession.venue_name || 'Session')}</div>
         <div style="font-size:13px;opacity:.9;">${fmtDuration(elapsed)} · ${normalizeRodsCount(activeSession.rods)} rod${normalizeRodsCount(activeSession.rods)===1?'':'s'}${activeSession.peg ? ' · Peg ' + escapeHtml(activeSession.peg) : ''}</div>
+        ${weatherNote}
         <button type="button" class="mini-btn" id="home-goto-timers" style="margin-top:10px;background:#fff;">Go to Timers</button>
       </div>`;
     const gotoBtn = document.getElementById('home-goto-timers');
