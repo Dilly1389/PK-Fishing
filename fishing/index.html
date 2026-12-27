@@ -10625,6 +10625,33 @@ async function fetchHistoricalWeather(lat, lng, startDate, endDate){
 // warning - at least half its days with a storm/hail code, heavy rain
 // (10mm+) or strong wind (40km/h+ gusts) counts as "weather kept you off
 // the water", not just "one so-so day in an otherwise fine week".
+// Maybes item 9 - backfills weather/pressure for a "Log a past catch" entry
+// from Open-Meteo's archive API (same free, keyless, already-proven endpoint
+// fetchHistoricalWeather above uses for streak forgiveness), with the fuller
+// set of daily variables a catch's own weather_* fields actually need rather
+// than that function's narrower "was it a bad week" set. Moon phase needs no
+// fetch at all - moonPhase(date) is pure astronomy and already takes any date.
+async function fetchHistoricalDayWeather(lat, lng, dateStr){
+  try{
+    const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lng}`
+      + `&start_date=${dateStr}&end_date=${dateStr}`
+      + `&daily=temperature_2m_mean,wind_speed_10m_max,wind_direction_10m_dominant,precipitation_sum,cloud_cover_mean,pressure_msl_mean&timezone=auto`;
+    const res = await fetch(url);
+    if(!res.ok) return null;
+    const data = await res.json();
+    const d = data.daily;
+    if(!d || !d.time || !d.time.length) return null;
+    return {
+      temp: d.temperature_2m_mean?.[0] ?? null,
+      windSpeed: d.wind_speed_10m_max?.[0] ?? null,
+      windDir: d.wind_direction_10m_dominant?.[0] ?? null,
+      cloudCover: d.cloud_cover_mean?.[0] ?? null,
+      pressure: d.pressure_msl_mean?.[0] ?? null,
+      precipitation: d.precipitation_sum?.[0] ?? null
+    };
+  }catch(e){ console.error('fetchHistoricalDayWeather failed', e); return null; }
+}
+
 function weekWasBadWeather(data, weekStart){
   if(!data || !data.daily || !data.daily.time) return false;
   const startStr = weekStart.toISOString().slice(0,10);
@@ -17062,11 +17089,16 @@ document.getElementById('past-catch-save-btn').addEventListener('click', async (
 
     // Match or create the venue, so it still feeds venue insights
     let venueId = null;
+    // Falls back to the venue's own already-saved coordinates when this
+    // particular catch didn't get a fresh pin dropped for it - used below
+    // to backfill this catch's own historical weather.
+    let weatherCoords = pastCatchCoords;
     if(venueName){
       const venues = await loadMyVenues();
       const existing = findVenueByName(venues, venueName);
       if(existing){
         venueId = existing.id;
+        if(!weatherCoords && existing.latitude != null) weatherCoords = {lat: existing.latitude, lng: existing.longitude};
         // If this venue had no coordinates and we've just looked some up,
         // fill them in so it finally gets a map pin
         if(pastCatchCoords && existing.latitude == null){
@@ -17092,6 +17124,12 @@ document.getElementById('past-catch-save-btn').addEventListener('click', async (
     // timezone conversion can't shift the date to the wrong day, and flag
     // it as not a real time so time-of-day insights correctly ignore it.
     const when = timeVal ? new Date(dateVal + 'T' + timeVal + ':00') : new Date(dateVal + 'T12:00:00');
+    // Moon phase is pure astronomy, always available for any date. Weather
+    // needs a real fetch and a real location, so it's best-effort - a catch
+    // from before this feature existed, or with no known venue location,
+    // just saves without it, same as it always has.
+    const moon = moonPhase(when);
+    const histWeather = weatherCoords ? await fetchHistoricalDayWeather(weatherCoords.lat, weatherCoords.lng, dateVal) : null;
     const payload = {
       id: catchId, fisherman_id: myId, rod: 'A', hook: '',
       caught: true, fish_type: species, weight: parseFloat(weightRaw),
@@ -17100,8 +17138,17 @@ document.getElementById('past-catch-save-btn').addEventListener('click', async (
       bom: '', rig: '', rod_identifier: '',
       photos: JSON.stringify(photoUrl ? [photoUrl] : []),
       latitude: null, longitude: null,
+      moon_phase: moon.label,
       venue_id: venueId, session_id: null, competition_id: null
     };
+    if(histWeather){
+      if(histWeather.temp != null) payload.weather_temp = histWeather.temp;
+      if(histWeather.windSpeed != null) payload.weather_wind_speed = histWeather.windSpeed;
+      if(histWeather.windDir != null) payload.weather_wind_dir = histWeather.windDir;
+      if(histWeather.cloudCover != null) payload.weather_cloud_cover = histWeather.cloudCover;
+      if(histWeather.pressure != null) payload.weather_pressure = histWeather.pressure;
+      if(histWeather.precipitation != null) payload.weather_precipitation = histWeather.precipitation;
+    }
     for(let i=1; i<=MAX_HOOKS; i++){ payload['hook'+i+'_note'] = ''; }
     await sbPost('catches', payload);
     // Same as the rod-card flow: a genuinely custom species (typed via
