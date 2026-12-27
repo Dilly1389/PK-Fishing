@@ -14520,6 +14520,30 @@ function buildInsightsHtml(catches, venues, sessions){
       const bestRig = Object.keys(rigTally).sort((a,b)=>rigTally[b]-rigTally[a])[0];
       let extra = '';
       if(bestRig) extra += `<div class="ins-sub" style="margin-top:6px;">Best rig here: <b>${escapeHtml(bestRig)}</b></div>`;
+      // Maybes "Your best hours" - from this angler's own catches at this
+      // venue only, no forecasting, same ~15-20 logged entries threshold
+      // the pressure insight already gates on before saying anything.
+      const venueCastsHere = catches.filter(c=> c.venueId === r.key);
+      if(venueCastsHere.length >= 15){
+        const hourTally = {};
+        venueCastsHere.forEach(c=>{
+          if(!c.caught || !c.hasKnownTime) return;
+          const h = new Date(c.time).getHours();
+          const band = h<6 ? timeBands[3] : h<12 ? timeBands[0] : h<18 ? timeBands[1] : timeBands[2];
+          hourTally[band] = (hourTally[band]||0) + 1;
+        });
+        const monthTally = {};
+        venueCastsHere.forEach(c=>{
+          if(!c.caught) return;
+          const m = new Date(c.time).toLocaleDateString(dateLocale(), {month:'long'});
+          monthTally[m] = (monthTally[m]||0) + 1;
+        });
+        const bestBand = Object.keys(hourTally).sort((a,b)=>hourTally[b]-hourTally[a])[0];
+        const bestMonth = Object.keys(monthTally).sort((a,b)=>monthTally[b]-monthTally[a])[0];
+        if(bestBand || bestMonth){
+          extra += `<div class="ins-sub" style="margin-top:6px;">Your best time here: ${bestBand ? '<b>' + escapeHtml(bestBand) + '</b>' : ''}${bestBand && bestMonth ? ', usually ' : ''}${bestMonth ? '<b>' + escapeHtml(bestMonth) + '</b>' : ''}</div>`;
+        }
+      }
       if(venueObj && venueObj.local_knowledge){
         extra += `<div class="ins-sub" style="margin-top:6px;white-space:pre-wrap;color:var(--ink);">📌 ${escapeHtml(venueObj.local_knowledge)}</div>`;
       }
