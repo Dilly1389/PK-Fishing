@@ -1669,12 +1669,15 @@
             </select>
           </div>
           <div id="sharing-prefs-wrap" style="display:none;">
-            <p class="sub-heading">Sharing</p>
+            <p class="sub-heading">Privacy</p>
             <p class="pc-line muted">A catch card is a nice way to show off a catch outside the app. Decide whether other anglers can share your catches too, or keep that to just you.</p>
             <label class="check-row"><input type="checkbox" id="allow-mates-share-catches-pref"> Let other anglers share my catches</label>
             <label class="check-row"><input type="checkbox" id="share-include-venue-pref"> Include the venue name on shared catch/session images by default</label>
+            <label class="check-row"><input type="checkbox" id="hide-from-directory-pref"> Hide me when other anglers search by name (still findable by exact email)</label>
+            <label class="check-row"><input type="checkbox" id="hide-catches-from-feed-pref"> Don't show my catches in the Feed at all (yours included, in your own Feed view)</label>
             <button class="mini-btn" id="save-sharing-pref-btn" style="margin-top:10px;">Save</button>
             <div class="status" id="sharing-pref-status"></div>
+            <p class="pc-line muted" style="margin-top:12px;">Your other privacy controls: <a href="#export-csv-card" class="privacy-jump-link">export your data</a> or <a href="#danger-zone-card" class="privacy-jump-link">delete everything</a>, below.</p>
           </div>
         </div>
       </section>
@@ -5799,6 +5802,10 @@ function renderAccountArea(){
       if(cb) cb.checked = !!(me && me.allow_mates_share_catches);
       const venueCb = document.getElementById('share-include-venue-pref');
       if(venueCb) venueCb.checked = getShareOptionPref('venue', false);
+      const directoryCb = document.getElementById('hide-from-directory-pref');
+      if(directoryCb) directoryCb.checked = !!(me && me.hide_from_directory);
+      const feedCb = document.getElementById('hide-catches-from-feed-pref');
+      if(feedCb) feedCb.checked = !!(me && me.hide_catches_from_feed);
     }
     populateMyDetails();
     makeCardCollapsible('my-details-card', 'my-details-body', 'pk_fishing_collapse_details');
@@ -6492,7 +6499,7 @@ document.getElementById('sign-out-btn').addEventListener('click', async ()=>{
 // ---------- Data layer (backed by Supabase) ----------
 async function loadPeople(){
   try{
-    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,allow_mates_share_catches,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo&order=name.asc');
+    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo&order=name.asc');
     clearDbError();
     // Keep a local copy so the app still knows who everyone is when offline
     try{ localStorage.setItem('pk_fishing_people_cache', JSON.stringify(people)); }catch(e){}
@@ -7398,15 +7405,17 @@ document.getElementById('save-sharing-pref-btn').addEventListener('click', async
   const myId = getMyFishermanId();
   if(!myId) return;
   const allow = document.getElementById('allow-mates-share-catches-pref').checked;
+  const hideFromDirectory = document.getElementById('hide-from-directory-pref').checked;
+  const hideFromFeed = document.getElementById('hide-catches-from-feed-pref').checked;
   // Device-local, same as the share-options-modal checkbox it mirrors - not
   // worth a DB column for a preference this minor, and it keeps both
   // checkboxes trivially in sync since they read/write the same key.
   setShareOptionPref('venue', document.getElementById('share-include-venue-pref').checked);
   st.textContent = 'Saving...';
   try{
-    await sbPatch('fishermen', 'id=eq.'+myId, {allow_mates_share_catches: allow});
+    await sbPatch('fishermen', 'id=eq.'+myId, {allow_mates_share_catches: allow, hide_from_directory: hideFromDirectory, hide_catches_from_feed: hideFromFeed});
     const me = people.find(p=>p.id===myId);
-    if(me) me.allow_mates_share_catches = allow;
+    if(me){ me.allow_mates_share_catches = allow; me.hide_from_directory = hideFromDirectory; me.hide_catches_from_feed = hideFromFeed; }
     st.textContent = 'Saved.';
     setTimeout(()=> st.textContent='', 1200);
   }catch(e){
@@ -19248,7 +19257,16 @@ async function loadFeedItems(fishermanIds){
     }
     const rows = await sbGet(query);
     clearDbError();
-    return rows.map(c=>{
+    // Opted fully out of the Feed (Profile > Privacy) - filtered once here
+    // so every caller respects it the same way, whether it's the Home
+    // mini-feed, the full Feed tab's global view, or a named-angler search
+    // within it. Applies even to the angler's own Feed view of themselves,
+    // since "don't show my catches in the Feed" means exactly that.
+    const visibleRows = rows.filter(c=>{
+      const p = people.find(x=>x.id===c.fisherman_id);
+      return !p || !p.hide_catches_from_feed;
+    });
+    return visibleRows.map(c=>{
       const p = people.find(x=>x.id===c.fisherman_id);
       return {
         id: c.id,
@@ -19282,7 +19300,12 @@ async function loadFeedBadgeItems(fishermanIds){
   if(!fishermanIds || !fishermanIds.length) return [];
   try{
     const rows = await sbGet('badge_events?select=id,fisherman_id,badge_key,event_time,species&fisherman_id=in.(' + fishermanIds.join(',') + ')&order=event_time.desc&limit=20');
-    return rows.map(r=>{
+    // Same Feed opt-out as loadFeedItems - a badge earned is still a Feed item.
+    const visibleRows = rows.filter(r=>{
+      const p = people.find(x=>x.id===r.fisherman_id);
+      return !p || !p.hide_catches_from_feed;
+    });
+    return visibleRows.map(r=>{
       const def = BADGE_DEFS.find(b=>b.key===r.badge_key);
       if(!def) return null;
       const p = people.find(x=>x.id===r.fisherman_id);
