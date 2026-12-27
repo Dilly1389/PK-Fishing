@@ -10547,6 +10547,41 @@ async function fetchForecast(lat, lng){
   }catch(e){ console.error('fetchForecast failed', e); return null; }
 }
 
+// Past weather, for streak forgiveness (see renderHomeStreak) - same free,
+// keyless Open-Meteo service as fetchForecast above, just its archive
+// endpoint instead of the forward-looking one.
+async function fetchHistoricalWeather(lat, lng, startDate, endDate){
+  try{
+    const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat}&longitude=${lng}`
+      + `&start_date=${startDate}&end_date=${endDate}`
+      + `&daily=weather_code,precipitation_sum,wind_speed_10m_max&timezone=auto`;
+    const res = await fetch(url);
+    if(!res.ok) return null;
+    return await res.json();
+  }catch(e){ console.error('fetchHistoricalWeather failed', e); return null; }
+}
+// Was a given week bad enough fishing weather to forgive a missed streak
+// week? A whole week needs a softer bar than a single session's storm
+// warning - at least half its days with a storm/hail code, heavy rain
+// (10mm+) or strong wind (40km/h+ gusts) counts as "weather kept you off
+// the water", not just "one so-so day in an otherwise fine week".
+function weekWasBadWeather(data, weekStart){
+  if(!data || !data.daily || !data.daily.time) return false;
+  const startStr = weekStart.toISOString().slice(0,10);
+  const endStr = new Date(weekStart.getTime() + 6*86400000).toISOString().slice(0,10);
+  const idxs = [];
+  data.daily.time.forEach((t,i)=>{ if(t >= startStr && t <= endStr) idxs.push(i); });
+  if(!idxs.length) return false;
+  let badDays = 0;
+  idxs.forEach(i=>{
+    const code = data.daily.weather_code?.[i];
+    const rain = data.daily.precipitation_sum?.[i] || 0;
+    const wind = data.daily.wind_speed_10m_max?.[i] || 0;
+    if(isStormRisk(code, null) || isHailCode(code) || rain >= 10 || wind >= 40) badDays++;
+  });
+  return badDays >= Math.ceil(idxs.length / 2);
+}
+
 // Sunrise-Sunset.org — free, no API key, CORS-enabled for direct client-side
 // calls, same reasoning that led us to Open-Meteo over a keyed provider.
 // Covers sun AND moon times/phase/illumination plus golden hour, which
@@ -19924,7 +19959,7 @@ async function renderHomeStreak(){
   const myId = getMyFishermanId();
   if(!isSignedIn() || !myId){ el.style.display = 'none'; return; }
   try{
-    const sessions = await sbGet('sessions?select=started_at&fisherman_id=eq.'+myId);
+    const sessions = await sbGet('sessions?select=started_at,venue_id&fisherman_id=eq.'+myId);
     if(!sessions.length){ el.style.display = 'none'; return; }
 
     const weekSet = new Set(sessions.map(s=> weekKeyOf(s.started_at)));
@@ -19943,14 +19978,48 @@ async function renderHomeStreak(){
     const alive = mostRecent.getTime() === thisWeek.getTime() || mostRecent.getTime() === lastWeek.getTime();
     const loggedThisWeek = mostRecent.getTime() === thisWeek.getTime();
 
+    // One missed week can be forgiven if it was genuinely bad weather at
+    // your most-fished venue - a streak should reward fishing, not luck
+    // with the weather. Checked against whichever venue you've logged the
+    // most sessions at (there's no venue for the missed week itself, since
+    // nothing was logged), and only the ONE most recent gap in the current
+    // run - this intentionally doesn't rewrite "your best", only keeps the
+    // live streak alive. TODO: revisit this - worth reconsidering whether
+    // forgiveness should also apply to the historical "longest" record,
+    // and whether "most-fished venue" is the right stand-in for a missed
+    // week with no venue of its own.
+    const venueTally = {};
+    sessions.forEach(s=>{ if(s.venue_id) venueTally[s.venue_id] = (venueTally[s.venue_id]||0) + 1; });
+    const homeVenueId = Object.keys(venueTally).sort((a,b)=> venueTally[b]-venueTally[a])[0];
+    let homeVenueCoords = null;
+    if(homeVenueId){
+      const venues = await loadMyVenues();
+      const hv = venues.find(v=> v.id === homeVenueId);
+      if(hv && hv.latitude != null) homeVenueCoords = {lat: hv.latitude, lng: hv.longitude};
+    }
+
     let current = 0;
+    let forgivenUsed = false;
     if(alive){
       current = 1;
       let cursor = mostRecent;
       for(let i=weekStarts.length-2; i>=0; i--){
         const expected = new Date(cursor.getTime() - 7*86400000);
-        if(weekStarts[i].getTime() === expected.getTime()){ current++; cursor = weekStarts[i]; }
-        else break;
+        if(weekStarts[i].getTime() === expected.getTime()){ current++; cursor = weekStarts[i]; continue; }
+        const gapWeeks = Math.round((cursor.getTime() - weekStarts[i].getTime()) / (7*86400000));
+        if(!forgivenUsed && gapWeeks === 2 && homeVenueCoords){
+          const skippedWeekStart = new Date(cursor.getTime() - 7*86400000);
+          const data = await fetchHistoricalWeather(homeVenueCoords.lat, homeVenueCoords.lng,
+            skippedWeekStart.toISOString().slice(0,10),
+            new Date(skippedWeekStart.getTime()+6*86400000).toISOString().slice(0,10));
+          if(weekWasBadWeather(data, skippedWeekStart)){
+            forgivenUsed = true;
+            current += 2; // the skipped week, plus the week that continues from it
+            cursor = weekStarts[i];
+            continue;
+          }
+        }
+        break;
       }
     }
 
@@ -19975,6 +20044,7 @@ async function renderHomeStreak(){
         </div>
       </div>
       <div class="streak-dots">${dots.map(on=>'<span class="streak-dot'+(on?' on':'')+'"></span>').join('')}</div>
+      ${forgivenUsed ? '<div class="pc-line muted" style="margin-top:8px;">🌧️ One stormy week forgiven — it didn\'t break your streak.</div>' : ''}
       ${!loggedThisWeek ? '<div class="pc-line muted" style="margin-top:8px;">Log a session this week to keep it going.</div>' : ''}
     </div>`;
   }catch(e){ console.error('home streak failed', e); el.style.display = 'none'; }
