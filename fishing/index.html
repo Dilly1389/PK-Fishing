@@ -2432,6 +2432,15 @@
       </div>
       <button type="button" class="mini-btn" id="venue-edit-bank-set" style="margin-top:6px;"><i class="ti ti-compass" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Set direction</button>
     </div>
+    <div class="field" id="venue-edit-current-wrap" style="display:none;">
+      <label>River current (optional, rivers only)</label>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span id="venue-edit-current-compass"></span>
+        <span class="pc-line muted" id="venue-edit-current-readout" style="flex:1;">Not set — leave blank for a dam/still water.</span>
+      </div>
+      <button type="button" class="mini-btn" id="venue-edit-current-set"><i class="ti ti-compass" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Set direction</button>
+      <button type="button" class="mini-btn danger" id="venue-edit-current-clear" style="display:none;">Clear</button>
+    </div>
     <div class="field">
       <label>Local Knowledge</label>
       <textarea maxlength="2000" id="venue-edit-knowledge" placeholder="Gate codes, best swims, where to park, bailiff habits — anything you'd want to know next time." autocomplete="pk-local-knowledge" style="min-height:80px;" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
@@ -2464,8 +2473,8 @@
 <dialog id="bank-direction-modal" closedby="any" aria-label="Which way is the water">
   <div class="modal-card" style="position:relative;">
     <button type="button" id="bank-direction-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
-    <h3 style="margin-top:0;">Which way is the water?</h3>
-    <p class="pc-line muted">Tap the map where the water stretches toward, or point your phone and capture its heading.</p>
+    <h3 style="margin-top:0;" id="bank-direction-title">Which way is the water?</h3>
+    <p class="pc-line muted" id="bank-direction-intro">Tap the map where the water stretches toward, or point your phone and capture its heading.</p>
     <div id="bank-direction-map" style="height:220px;border-radius:10px;overflow:hidden;border:1px solid var(--line);margin-bottom:8px;"></div>
     <p class="pc-line muted" id="bank-direction-live-readout" style="margin-bottom:8px;">Tap the map, or use your phone's compass.</p>
     <button type="button" class="mini-btn" id="bank-direction-use-sensor"><i class="ti ti-compass" style="vertical-align:-2px;margin-right:4px;" aria-hidden="true"></i>Use my phone's compass</button>
@@ -11397,17 +11406,18 @@ function windMapArrowHtml(deg, color){
     <svg width="26" height="26" viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L24 26 L17 20 L10 26 Z" fill="${color}" stroke="#fff" stroke-width="1.5"/></svg>
   </div>`;
 }
-function windMapIcon(bankDirection, windDir){
+function windMapIcon(bankDirection, windDir, currentDirection){
+  const currentArrow = currentDirection != null ? windMapArrowHtml(currentDirection, '#1a9e5c') : '';
   return L.divIcon({
-    className: '', iconSize: [58,30], iconAnchor: [29,15],
-    html: `<div style="display:flex;gap:6px;align-items:center;">${windMapArrowHtml(bankDirection, 'var(--rust)')}${windMapArrowHtml(windDir, '#2a6fdb')}</div>`
+    className: '', iconSize: [currentArrow ? 84 : 58, 30], iconAnchor: [currentArrow ? 42 : 29, 15],
+    html: `<div style="display:flex;gap:6px;align-items:center;">${windMapArrowHtml(bankDirection, 'var(--rust)')}${windMapArrowHtml(windDir, '#2a6fdb')}${currentArrow}</div>`
   });
 }
 // Keyed by container id so the Timers weather bar and the Forecast popup can
 // each hold their own instance without clashing, and so a stale instance
 // gets torn down instead of leaking when its container is re-rendered.
 let windMapInstances = {};
-async function renderWindMap(containerId, coords, bankDirection, windDir){
+async function renderWindMap(containerId, coords, bankDirection, windDir, currentDirection){
   const el = document.getElementById(containerId);
   if(!el || !coords) return;
   // Leaflet itself is lazy-loaded (see ensureLeaflet) - every other map in
@@ -11424,8 +11434,84 @@ async function renderWindMap(containerId, coords, bankDirection, windDir){
   }).setView([coords.lat, coords.lng], 15);
   windMapInstances[containerId] = map;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
-  L.marker([coords.lat, coords.lng], {icon: windMapIcon(bankDirection, windDir), interactive:false}).addTo(map);
+  L.marker([coords.lat, coords.lng], {icon: windMapIcon(bankDirection, windDir, currentDirection), interactive:false}).addTo(map);
+  // If a heading overlay was already running on this container, the map
+  // instance above is a fresh one (the old one was just torn down) - carry
+  // the overlay across onto the new instance rather than silently losing it
+  // on the next routine weather refresh.
+  const headingSt = mapHeadingState[containerId];
+  if(headingSt && headingSt.active){
+    if(headingSt.marker){ try{ headingSt.marker.remove(); }catch(e){} }
+    headingSt.marker = L.marker([coords.lat, coords.lng], {icon: bankDirectionArrowIcon(headingSt.lastDeg || 0), interactive:false}).addTo(map);
+  }
   setTimeout(()=>{ try{ map.invalidateSize(); }catch(e){} }, 150);
+}
+
+// Live "which way am I facing" overlay, reusable for any map tracked in
+// windMapInstances - generalizes the same device-orientation handling
+// Trip Planner's own plan map uses, keyed by container id so Timers' small
+// wind map and the Forecast popup's can each run independently of it (and
+// of each other).
+let mapHeadingState = {}; // containerId -> {marker, handler, readings, uiThrottle, active, lastDeg, statusId}
+function mapHeadingActive(containerId){
+  return !!(mapHeadingState[containerId] && mapHeadingState[containerId].active);
+}
+function handleMapHeadingOrientation(containerId, e){
+  const st = mapHeadingState[containerId];
+  if(!st) return;
+  let deg = null;
+  if(e.webkitCompassHeading != null) deg = e.webkitCompassHeading;
+  else if(e.alpha != null) deg = (360 - e.alpha) % 360;
+  if(deg == null) return;
+  const now = Date.now();
+  st.readings.push({deg, t: now});
+  st.readings = st.readings.filter(r=> now - r.t < 1000);
+  if(now - st.uiThrottle < 100) return;
+  st.uiThrottle = now;
+  const avg = Math.round(averageBearing(st.readings.map(r=>r.deg)));
+  st.lastDeg = avg;
+  if(st.marker) st.marker.setIcon(bankDirectionArrowIcon(avg));
+  const status = document.getElementById(st.statusId);
+  if(status) status.textContent = `Facing ${windDirLabel(avg)} (${avg}°)`;
+}
+async function startMapHeading(containerId, btnId, statusId, coords){
+  const status = document.getElementById(statusId);
+  if(typeof DeviceOrientationEvent === 'undefined'){
+    if(status) status.textContent = 'Your device/browser has no compass sensor.';
+    return;
+  }
+  if(typeof DeviceOrientationEvent.requestPermission === 'function'){
+    try{
+      const perm = await DeviceOrientationEvent.requestPermission();
+      if(perm !== 'granted'){ if(status) status.textContent = 'Compass access was not allowed.'; return; }
+    }catch(e){ console.error(e); if(status) status.textContent = 'Could not ask for compass access.'; return; }
+  }
+  const map = windMapInstances[containerId];
+  if(!map || !coords) return;
+  stopMapHeading(containerId, btnId, statusId);
+  const st = {marker: null, handler: null, readings: [], uiThrottle: 0, active: true, lastDeg: 0, statusId};
+  mapHeadingState[containerId] = st;
+  st.marker = L.marker([coords.lat, coords.lng], {icon: bankDirectionArrowIcon(0), interactive: false}).addTo(map);
+  st.handler = (e)=> handleMapHeadingOrientation(containerId, e);
+  window.addEventListener('deviceorientationabsolute', st.handler);
+  window.addEventListener('deviceorientation', st.handler);
+  const btn = document.getElementById(btnId);
+  if(btn) btn.textContent = '🧭 Stop showing my heading';
+  if(status) status.textContent = "Point your phone the way you're facing...";
+}
+function stopMapHeading(containerId, btnId, statusId){
+  const st = mapHeadingState[containerId];
+  if(!st) return;
+  if(st.handler){
+    window.removeEventListener('deviceorientationabsolute', st.handler);
+    window.removeEventListener('deviceorientation', st.handler);
+  }
+  if(st.marker){ try{ st.marker.remove(); }catch(e){} }
+  delete mapHeadingState[containerId];
+  const btn = document.getElementById(btnId);
+  if(btn) btn.textContent = "🧭 Show which way I'm facing";
+  const status = document.getElementById(statusId);
+  if(status) status.textContent = '';
 }
 
 // WHO's own global solar UV index bands - a bare number ("UV 8") means
@@ -11859,18 +11945,20 @@ async function renderSessionWeather(){
     // Prefer the session's actual venue coordinates over a fresh GPS read —
     // more consistent, and doesn't need another permission prompt
     let bankDirection = null;
+    let currentDirection = null;
     if(activeSession.venue_id){
       try{
         const venues = await loadMyVenues();
         const v = venues.find(x=>x.id===activeSession.venue_id);
         if(v && v.latitude != null && v.longitude != null) coords = {lat:v.latitude, lng:v.longitude};
         if(v && v.bank_direction != null) bankDirection = v.bank_direction;
+        if(v && v.current_direction != null) currentDirection = v.current_direction;
       }catch(e){ console.error(e); }
     }
     if(!coords) coords = await capturePosition();
     const [weather, rawSunMoon] = coords ? await Promise.all([fetchWeather(coords.lat, coords.lng), fetchSunMoon(coords.lat, coords.lng)]) : [null, null];
     const sunMoon = combineSunMoon(weather, rawSunMoon);
-    weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, bankDirection, fetchedAt: Date.now()};
+    weatherCache = {sessionId: activeSession.id, weather, moon: moonPhase(), sunMoon, coords, bankDirection, currentDirection, fetchedAt: Date.now()};
     sessionWeatherMapOpen = false;
     // First real reading for this session - freeze it as "what we expected
     // when we started", so a later reading can be compared against it (see
@@ -11883,7 +11971,7 @@ async function renderSessionWeather(){
     }
   }
 
-  const {weather, moon, bankDirection} = weatherCache;
+  const {weather, moon, bankDirection, currentDirection} = weatherCache;
   if(!weather && !moon){ el.style.display = 'none'; return; }
 
   const parts = [];
@@ -11915,8 +12003,19 @@ async function renderSessionWeather(){
     </div>` +
     (bankVerdict ? `<div style="margin-top:4px;color:${bankToneColor};">🏖️ ${escapeHtml(bankVerdict.text)}</div>` : '') +
     (weatherCache.coords ? `<button type="button" class="mini-btn" id="session-weather-map-toggle" style="margin-top:6px;">🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map</button>
-      <div id="session-weather-map" style="display:${sessionWeatherMapOpen ? 'block' : 'none'};height:160px;margin-top:6px;border-radius:10px;overflow:hidden;"></div>` : '');
+      <div id="session-weather-map" style="display:${sessionWeatherMapOpen ? 'block' : 'none'};height:160px;margin-top:6px;border-radius:10px;overflow:hidden;"></div>
+      ${sessionWeatherMapOpen ? `<button type="button" class="mini-btn" id="session-weather-heading-btn" style="margin-top:6px;">🧭 ${mapHeadingActive('session-weather-map') ? 'Stop showing my heading' : "Show which way I'm facing"}</button>
+      <div class="pc-line muted" id="session-weather-heading-status"></div>` : ''}` : '');
   el.onclick = weatherCache.coords ? openForecast : null;
+
+  const headingBtn = document.getElementById('session-weather-heading-btn');
+  if(headingBtn){
+    headingBtn.addEventListener('click', (e)=>{
+      e.stopPropagation();
+      if(mapHeadingActive('session-weather-map')) stopMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status');
+      else startMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status', weatherCache.coords);
+    });
+  }
 
   const mapToggle = document.getElementById('session-weather-map-toggle');
   if(mapToggle){
@@ -11925,14 +12024,15 @@ async function renderSessionWeather(){
     mapToggle.addEventListener('click', (e)=>{
       e.stopPropagation();
       sessionWeatherMapOpen = !sessionWeatherMapOpen;
+      stopMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status');
       const mapEl = document.getElementById('session-weather-map');
       mapEl.style.display = sessionWeatherMapOpen ? 'block' : 'none';
       mapToggle.textContent = `🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map`;
-      if(sessionWeatherMapOpen) renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null);
+      if(sessionWeatherMapOpen) renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection);
     });
   }
   if(sessionWeatherMapOpen && weatherCache.coords){
-    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null);
+    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection);
   }
 }
 
@@ -12143,15 +12243,18 @@ async function openForecast(){
   // toggle - there's room for it, and this is the one place someone's
   // actually planning ahead rather than glancing mid-session.
   const bankDirection = weatherCache.bankDirection;
+  const currentDirection = weatherCache.currentDirection;
   const liveWindDir = weatherCache.weather ? weatherCache.weather.windDir : null;
   const liveBankVerdict = liveWindDir != null ? windOntoBankVerdict(liveWindDir, bankDirection) : null;
   if(bankDirection != null || liveWindDir != null){
     const toneColor = liveBankVerdict ? (liveBankVerdict.tone === 'good' ? '#1a7f37' : (liveBankVerdict.tone === 'bad' ? 'var(--muted)' : 'var(--ink)')) : null;
     html += `<div id="forecast-wind-map" style="height:180px;border-radius:10px;overflow:hidden;margin-bottom:6px;"></div>`
       + `<div style="display:flex;flex-wrap:wrap;gap:12px;font-size:11px;color:var(--muted);margin-bottom:10px;">
-          <span>▲ Bank facing</span><span style="color:#2a6fdb;">▲ Wind now</span>
+          <span>▲ Bank facing</span><span style="color:#2a6fdb;">▲ Wind now</span>${currentDirection != null ? `<span style="color:#1a9e5c;">▲ Current</span>` : ''}
         </div>`
-      + (liveBankVerdict ? `<p class="pc-line" style="margin:-4px 0 10px;color:${toneColor};">🏖️ ${escapeHtml(liveBankVerdict.text)}</p>` : '');
+      + (liveBankVerdict ? `<p class="pc-line" style="margin:-4px 0 10px;color:${toneColor};">🏖️ ${escapeHtml(liveBankVerdict.text)}</p>` : '')
+      + `<button type="button" class="mini-btn" id="forecast-wind-heading-btn" style="margin:-4px 0 10px;">🧭 ${mapHeadingActive('forecast-wind-map') ? 'Stop showing my heading' : "Show which way I'm facing"}</button>
+      <div class="pc-line muted" id="forecast-wind-heading-status" style="margin:-4px 0 10px;"></div>`;
   }
 
   // A short plain-language line above the data, same idea as Apple Weather's
@@ -12249,7 +12352,14 @@ async function openForecast(){
   body.innerHTML = html;
 
   if(document.getElementById('forecast-wind-map')){
-    await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir);
+    await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir, currentDirection);
+  }
+  const forecastHeadingBtn = document.getElementById('forecast-wind-heading-btn');
+  if(forecastHeadingBtn){
+    forecastHeadingBtn.addEventListener('click', ()=>{
+      if(mapHeadingActive('forecast-wind-map')) stopMapHeading('forecast-wind-map', 'forecast-wind-heading-btn', 'forecast-wind-heading-status');
+      else startMapHeading('forecast-wind-map', 'forecast-wind-heading-btn', 'forecast-wind-heading-status', coords);
+    });
   }
 
   body.querySelectorAll('.forecast-view-btn').forEach(btn=>{
@@ -17299,11 +17409,15 @@ function setBankDirectionPending(deg){
 // here (map taps, the starting arrow) is measured from that point.
 // startDeg: the direction already saved for this venue, if any, so
 // reopening the picker shows where it currently points instead of blank.
-async function openBankDirectionPicker(coords, startDeg, onConfirm){
+async function openBankDirectionPicker(coords, startDeg, onConfirm, labels){
   bankDirectionOnConfirm = onConfirm;
   bankDirectionPinCoords = coords;
   bankDirectionReadings = [];
   bankDirectionPendingDeg = startDeg != null ? startDeg : null;
+  const L_ = labels || {};
+  document.getElementById('bank-direction-modal').setAttribute('aria-label', L_.title || 'Which way is the water');
+  document.getElementById('bank-direction-title').textContent = L_.title || 'Which way is the water?';
+  document.getElementById('bank-direction-intro').textContent = L_.intro || 'Tap the map where the water stretches toward, or point your phone and capture its heading.';
   document.getElementById('bank-direction-live-readout').textContent = startDeg != null
     ? `Facing ${windDirLabel(startDeg)} (${startDeg}°) — tap the map or your phone's compass to change it.`
     : "Tap the map, or use your phone's compass.";
@@ -17423,6 +17537,7 @@ let editingVenue = null;
 let editingVenueCoords = null;
 let editingVenueBankDirection = null;
 let editingVenueBankSource = null; // 'osm' | 'manual' | null
+let editingVenueCurrentDirection = null; // river current, manual only - no OSM auto-suggest
 let editingVenueSwimPhoto = null;
 let editingVenueSwimPins = []; // [{x, y, label}], x/y as 0-100 percentages
 
@@ -17434,6 +17549,7 @@ async function openVenueEdit(venueId){
   editingVenueCoords = (v.latitude != null) ? {lat: v.latitude, lng: v.longitude} : null;
   editingVenueBankDirection = v.bank_direction ?? null;
   editingVenueBankSource = v.bank_direction_source || null;
+  editingVenueCurrentDirection = v.current_direction ?? null;
   editingVenueSwimPhoto = v.swim_photo || null;
   try{ editingVenueSwimPins = v.swim_photo_pins ? JSON.parse(v.swim_photo_pins) : []; }
   catch(e){ editingVenueSwimPins = []; }
@@ -17445,6 +17561,7 @@ async function openVenueEdit(venueId){
   document.getElementById('venue-edit-swim-status').textContent = '';
   updateVenueEditCoordsLabel();
   updateVenueEditBankUi();
+  updateVenueEditCurrentUi();
   renderVenueEditSwimPhoto();
   document.getElementById('venue-edit-modal').showModal();
 }
@@ -17545,6 +17662,22 @@ function updateVenueEditBankUi(){
   }
 }
 
+// River current direction - always manual (no OSM equivalent of "which way
+// is the shoreline" exists for flow direction), and genuinely optional:
+// most venues are still water where this doesn't apply at all.
+function updateVenueEditCurrentUi(){
+  const wrap = document.getElementById('venue-edit-current-wrap');
+  if(!wrap) return;
+  wrap.style.display = editingVenueCoords ? 'block' : 'none';
+  document.getElementById('venue-edit-current-compass').innerHTML = bankDirectionCompassSvg(editingVenueCurrentDirection);
+  const readout = document.getElementById('venue-edit-current-readout');
+  readout.textContent = editingVenueCurrentDirection == null
+    ? 'Not set — leave blank for a dam/still water.'
+    : `Flowing toward ${windDirLabel(editingVenueCurrentDirection)}`;
+  const clearBtn = document.getElementById('venue-edit-current-clear');
+  if(clearBtn) clearBtn.style.display = editingVenueCurrentDirection == null ? 'none' : 'inline-flex';
+}
+
 // Tries an OSM lookup whenever the venue gets a new pin, but only pre-fills
 // it - never overwrites a direction the angler already confirmed by phone
 // or by tapping, since that's a deliberate correction OSM shouldn't clobber.
@@ -17567,6 +17700,7 @@ document.getElementById('venue-edit-pin').addEventListener('click', ()=>{
     editingVenueCoords = coords;
     updateVenueEditCoordsLabel();
     updateVenueEditBankUi();
+    updateVenueEditCurrentUi();
     maybeAutoSuggestBankDirection();
   });
 });
@@ -17592,6 +17726,7 @@ document.getElementById('venue-edit-lookup').addEventListener('click', async ()=
       editingVenueCoords = {lat: p.lat, lng: p.lng};
       updateVenueEditCoordsLabel();
       updateVenueEditBankUi();
+      updateVenueEditCurrentUi();
       maybeAutoSuggestBankDirection();
       results.innerHTML = '';
     });
@@ -17605,6 +17740,21 @@ document.getElementById('venue-edit-bank-set').addEventListener('click', ()=>{
     editingVenueBankSource = 'manual';
     updateVenueEditBankUi();
   });
+});
+
+document.getElementById('venue-edit-current-set').addEventListener('click', ()=>{
+  if(!editingVenueCoords) return;
+  openBankDirectionPicker(editingVenueCoords, editingVenueCurrentDirection, (deg)=>{
+    editingVenueCurrentDirection = deg;
+    updateVenueEditCurrentUi();
+  }, {
+    title: 'Which way is the current flowing?',
+    intro: 'Tap the map in the direction the water is flowing toward, or point your phone downstream and capture its heading.'
+  });
+});
+document.getElementById('venue-edit-current-clear').addEventListener('click', ()=>{
+  editingVenueCurrentDirection = null;
+  updateVenueEditCurrentUi();
 });
 
 document.getElementById('venue-edit-save').addEventListener('click', async ()=>{
@@ -17621,6 +17771,7 @@ document.getElementById('venue-edit-save').addEventListener('click', async ()=>{
       longitude: editingVenueCoords ? editingVenueCoords.lng : null,
       bank_direction: editingVenueCoords ? editingVenueBankDirection : null,
       bank_direction_source: editingVenueCoords ? editingVenueBankSource : null,
+      current_direction: editingVenueCoords ? editingVenueCurrentDirection : null,
       swim_photo: editingVenueSwimPhoto,
       swim_photo_pins: editingVenueSwimPhoto && editingVenueSwimPins.length ? JSON.stringify(editingVenueSwimPins) : null
     });
@@ -18000,6 +18151,9 @@ function openFollowList(title, ids, idType){
 }
 document.getElementById('follow-list-close').addEventListener('click', ()=>{
   document.getElementById('follow-list-modal').close();
+});
+document.getElementById('forecast-modal').addEventListener('close', ()=>{
+  stopMapHeading('forecast-wind-map', 'forecast-wind-heading-btn', 'forecast-wind-heading-status');
 });
 document.getElementById('forecast-modal-x').addEventListener('click', ()=>{
   document.getElementById('forecast-modal').close();
