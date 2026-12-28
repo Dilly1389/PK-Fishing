@@ -11474,30 +11474,30 @@ function handleMapHeadingOrientation(containerId, e){
   const status = document.getElementById(st.statusId);
   if(status) status.textContent = `Facing ${windDirLabel(avg)} (${avg}°)`;
 }
+// Starts automatically the moment the wind map itself is opened - no
+// separate button - since opening the map is already the user gesture iOS
+// needs to grant the compass permission from. Silently does nothing if
+// already running for this container (called again on every weather
+// refresh while the map stays open) or if the device has no sensor at all.
 async function startMapHeading(containerId, btnId, statusId, coords){
+  if(mapHeadingActive(containerId)) return;
   const status = document.getElementById(statusId);
-  if(typeof DeviceOrientationEvent === 'undefined'){
-    if(status) status.textContent = 'Your device/browser has no compass sensor.';
-    return;
-  }
+  if(typeof DeviceOrientationEvent === 'undefined') return; // no sensor - just skip, no error to show
   if(typeof DeviceOrientationEvent.requestPermission === 'function'){
     try{
       const perm = await DeviceOrientationEvent.requestPermission();
-      if(perm !== 'granted'){ if(status) status.textContent = 'Compass access was not allowed.'; return; }
-    }catch(e){ console.error(e); if(status) status.textContent = 'Could not ask for compass access.'; return; }
+      if(perm !== 'granted') return; // declined - stay quiet, the map still works without it
+    }catch(e){ console.error(e); return; }
   }
   const map = windMapInstances[containerId];
   if(!map || !coords) return;
-  stopMapHeading(containerId, btnId, statusId);
   const st = {marker: null, handler: null, readings: [], uiThrottle: 0, active: true, lastDeg: 0, statusId};
   mapHeadingState[containerId] = st;
   st.marker = L.marker([coords.lat, coords.lng], {icon: bankDirectionArrowIcon(0), interactive: false}).addTo(map);
   st.handler = (e)=> handleMapHeadingOrientation(containerId, e);
   window.addEventListener('deviceorientationabsolute', st.handler);
   window.addEventListener('deviceorientation', st.handler);
-  const btn = document.getElementById(btnId);
-  if(btn) btn.textContent = '🧭 Stop showing my heading';
-  if(status) status.textContent = "Point your phone the way you're facing...";
+  if(status) status.textContent = 'Point your phone the way you\'re facing to see it on the map.';
 }
 function stopMapHeading(containerId, btnId, statusId){
   const st = mapHeadingState[containerId];
@@ -11508,8 +11508,6 @@ function stopMapHeading(containerId, btnId, statusId){
   }
   if(st.marker){ try{ st.marker.remove(); }catch(e){} }
   delete mapHeadingState[containerId];
-  const btn = document.getElementById(btnId);
-  if(btn) btn.textContent = "🧭 Show which way I'm facing";
   const status = document.getElementById(statusId);
   if(status) status.textContent = '';
 }
@@ -12004,18 +12002,8 @@ async function renderSessionWeather(){
     (bankVerdict ? `<div style="margin-top:4px;color:${bankToneColor};">🏖️ ${escapeHtml(bankVerdict.text)}</div>` : '') +
     (weatherCache.coords ? `<button type="button" class="mini-btn" id="session-weather-map-toggle" style="margin-top:6px;">🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map</button>
       <div id="session-weather-map" style="display:${sessionWeatherMapOpen ? 'block' : 'none'};height:160px;margin-top:6px;border-radius:10px;overflow:hidden;"></div>
-      ${sessionWeatherMapOpen ? `<button type="button" class="mini-btn" id="session-weather-heading-btn" style="margin-top:6px;">🧭 ${mapHeadingActive('session-weather-map') ? 'Stop showing my heading' : "Show which way I'm facing"}</button>
-      <div class="pc-line muted" id="session-weather-heading-status"></div>` : ''}` : '');
+      ${sessionWeatherMapOpen ? `<div class="pc-line muted" id="session-weather-heading-status"></div>` : ''}` : '');
   el.onclick = weatherCache.coords ? openForecast : null;
-
-  const headingBtn = document.getElementById('session-weather-heading-btn');
-  if(headingBtn){
-    headingBtn.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      if(mapHeadingActive('session-weather-map')) stopMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status');
-      else startMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status', weatherCache.coords);
-    });
-  }
 
   const mapToggle = document.getElementById('session-weather-map-toggle');
   if(mapToggle){
@@ -12024,15 +12012,23 @@ async function renderSessionWeather(){
     mapToggle.addEventListener('click', (e)=>{
       e.stopPropagation();
       sessionWeatherMapOpen = !sessionWeatherMapOpen;
-      stopMapHeading('session-weather-map', 'session-weather-heading-btn', 'session-weather-heading-status');
+      stopMapHeading('session-weather-map', null, 'session-weather-heading-status');
       const mapEl = document.getElementById('session-weather-map');
       mapEl.style.display = sessionWeatherMapOpen ? 'block' : 'none';
       mapToggle.textContent = `🗺️ ${sessionWeatherMapOpen ? 'Hide' : 'Show'} map`;
-      if(sessionWeatherMapOpen) renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection);
+      if(sessionWeatherMapOpen){
+        // The toggle tap itself is the user gesture iOS needs to grant
+        // compass permission from - starting it here, not behind its own
+        // button, is what makes this feel automatic rather than a second
+        // thing to remember to turn on.
+        renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection)
+          .then(()=> startMapHeading('session-weather-map', null, 'session-weather-heading-status', weatherCache.coords));
+      }
     });
   }
   if(sessionWeatherMapOpen && weatherCache.coords){
-    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection);
+    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection)
+      .then(()=> startMapHeading('session-weather-map', null, 'session-weather-heading-status', weatherCache.coords));
   }
 }
 
@@ -12253,8 +12249,7 @@ async function openForecast(){
           <span>▲ Bank facing</span><span style="color:#2a6fdb;">▲ Wind now</span>${currentDirection != null ? `<span style="color:#1a9e5c;">▲ Current</span>` : ''}
         </div>`
       + (liveBankVerdict ? `<p class="pc-line" style="margin:-4px 0 10px;color:${toneColor};">🏖️ ${escapeHtml(liveBankVerdict.text)}</p>` : '')
-      + `<button type="button" class="mini-btn" id="forecast-wind-heading-btn" style="margin:-4px 0 10px;">🧭 ${mapHeadingActive('forecast-wind-map') ? 'Stop showing my heading' : "Show which way I'm facing"}</button>
-      <div class="pc-line muted" id="forecast-wind-heading-status" style="margin:-4px 0 10px;"></div>`;
+      + `<div class="pc-line muted" id="forecast-wind-heading-status" style="margin:-4px 0 10px;"></div>`;
   }
 
   // A short plain-language line above the data, same idea as Apple Weather's
@@ -12352,14 +12347,11 @@ async function openForecast(){
   body.innerHTML = html;
 
   if(document.getElementById('forecast-wind-map')){
+    // Opening the Forecast itself (the tap that got us here) is the user
+    // gesture iOS needs to grant compass permission from - same reasoning
+    // as the Timers wind map, so this starts on its own, no extra button.
     await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir, currentDirection);
-  }
-  const forecastHeadingBtn = document.getElementById('forecast-wind-heading-btn');
-  if(forecastHeadingBtn){
-    forecastHeadingBtn.addEventListener('click', ()=>{
-      if(mapHeadingActive('forecast-wind-map')) stopMapHeading('forecast-wind-map', 'forecast-wind-heading-btn', 'forecast-wind-heading-status');
-      else startMapHeading('forecast-wind-map', 'forecast-wind-heading-btn', 'forecast-wind-heading-status', coords);
-    });
+    await startMapHeading('forecast-wind-map', null, 'forecast-wind-heading-status', coords);
   }
 
   body.querySelectorAll('.forecast-view-btn').forEach(btn=>{
