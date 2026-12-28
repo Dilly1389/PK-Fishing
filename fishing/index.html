@@ -3480,7 +3480,9 @@ const BADGE_DEFS = [
   {key:'frosty',         emoji:'❄️', name:'Frosty',            desc:'Caught a fish when it was 2°C or colder',
    count: s=> s.frostCatchCount},
   {key:'stormchaser',    emoji:'⛈️', name:'Stormchaser',       desc:'Caught a fish in a storm: wind of 20 km/h or more, rain and low pressure (under 1000 hPa), all at once',
-   count: s=> s.stormCatchCount}
+   count: s=> s.stormCatchCount},
+  {key:'clean_angler',   emoji:'🧹', name:'Clean Angler',      desc:'Filed a litter or line report after a session',
+   count: s=> s.litterReportCount}
 ];
 
 // Shelf order in the Fins of Fame cabinet: catches, then variety, then
@@ -3491,7 +3493,7 @@ const BADGE_CABINET_ORDER = [
   'first_blank','ten_sessions','three_venues',
   'night_owl','competitor',
   'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon',
-  'new_years_bite','festive_catch','heritage_day_catch'
+  'new_years_bite','festive_catch','heritage_day_catch','clean_angler'
 ];
 function cabinetOrderedBadgeDefs(){
   const rank = k=>{ const i = BADGE_CABINET_ORDER.indexOf(k); return i === -1 ? BADGE_CABINET_ORDER.length : i; };
@@ -15208,7 +15210,8 @@ async function computeBadgeStats(fishermanId){
     recordSpeciesCaught: 0,
     beatenOwnPbCount: 0,
     windCatchCount: 0, pressureShiftCatchCount: 0, rainCatchCount: 0,
-    heatCatchCount: 0, frostCatchCount: 0, stormCatchCount: 0
+    heatCatchCount: 0, frostCatchCount: 0, stormCatchCount: 0,
+    litterReportCount: 0
   };
   caught.forEach(c=>{
     const f = weatherBadgeFlags(c.weather);
@@ -15244,6 +15247,10 @@ async function computeBadgeStats(fishermanId){
     // A blank session is one that's finished with no fish caught in it at all
     const caughtSessionIds = new Set(caught.map(c=>c.sessionId).filter(Boolean));
     stats.blankSessionCount = sessions.filter(s=> s.ended_at && !caughtSessionIds.has(s.id)).length;
+  }catch(e){ console.error(e); }
+  try{
+    const litterReports = await sbGet('litter_reports?select=id&fisherman_id=eq.'+fishermanId);
+    stats.litterReportCount = litterReports.length;
   }catch(e){ console.error(e); }
   return stats;
 }
@@ -17813,7 +17820,9 @@ const CABINET_WOOD = "repeating-linear-gradient(91deg, rgba(255,255,255,.035) 0p
 
 function openBadgeDetailFor(def, count, whenText, personId, isComp){
   document.getElementById('badge-detail-title').textContent = def.name + (count > 1 ? ' \u00d7' + count : '');
-  document.getElementById('badge-detail-img').src = badgeImageSrc(def.key)+'?v='+BADGE_ASSET_VERSION;
+  const detailImgEl = document.getElementById('badge-detail-img');
+  detailImgEl.src = badgeImageSrc(def.key)+'?v='+BADGE_ASSET_VERSION;
+  detailImgEl.onerror = ()=>{ detailImgEl.onerror = null; detailImgEl.outerHTML = '<div id="badge-detail-img" style="width:160px;height:160px;margin:0 auto 12px;border-radius:24px;background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:72px;">'+def.emoji+'</div>'; };
   document.getElementById('badge-detail-desc').textContent = def.desc;
   document.getElementById('badge-detail-when').textContent =
     count > 1 ? whenText + ' \u00b7 earned ' + count + ' times'
@@ -17958,7 +17967,10 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
     let inner;
     if(e && e.locked){
       inner = '<div style="position:relative;width:' + px + 'px;margin:0 auto;"><img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="" '
-        + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;">'
+        + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;" '
+        + 'onerror="this.outerHTML=\'<div style=&quot;width:' + (px - 6) + 'px;height:' + (px - 6) + 'px;margin:0 auto;border-radius:14px;'
+        + 'background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:26px;opacity:.55;&quot;>'
+        + b.emoji + '</div>\';">'
         + '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;">🔒</span></div>'
         + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
       cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-locked" data-badge-name="' + escapeHtml(b.name) + '" '
