@@ -6533,6 +6533,38 @@ async function leaveClub(clubId){
   await sbDelete('club_members', 'club_id=eq.'+clubId+'&fisherman_id=eq.'+myId);
 }
 
+// Club meets - informal, non-scored get-togethers. Any approved member can
+// propose one; the owner's own are auto-approved, anyone else's start
+// pending until the owner approves (trg_club_meet_insert_fn enforces this
+// server-side). RSVP is a simple join/leave row, one per angler per meet.
+async function loadClubMeets(clubId){
+  try{ return await sbGet('club_meets?club_id=eq.'+clubId+'&order=meet_date.asc'); }
+  catch(e){ console.error('loadClubMeets failed', e); return []; }
+}
+async function loadClubMeetRsvps(meetIds){
+  if(!meetIds.length) return [];
+  try{ return await sbGet('club_meet_rsvps?select=meet_id,fisherman_id&meet_id=in.('+meetIds.join(',')+')'); }
+  catch(e){ console.error('loadClubMeetRsvps failed', e); return []; }
+}
+async function createClubMeet(clubId, fields){
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  await sbPost('club_meets', {
+    id: uid(), club_id: clubId, created_by: myId,
+    title: fields.title, venue_text: fields.venueText || null,
+    meet_date: fields.meetDate, start_time: fields.startTime || null,
+    end_time: fields.endTime || null, note: fields.note || null
+  });
+}
+async function approveClubMeet(meetId){ await sbPatch('club_meets', 'id=eq.'+meetId, {approved: true}); }
+async function removeClubMeet(meetId){ await sbDelete('club_meets', 'id=eq.'+meetId); }
+async function toggleClubMeetRsvp(meetId, going){
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  if(going) await sbPost('club_meet_rsvps', {id: uid(), meet_id: meetId, fisherman_id: myId});
+  else await sbDelete('club_meet_rsvps', 'meet_id=eq.'+meetId+'&fisherman_id=eq.'+myId);
+}
+
 async function renderMyClubsList(){
   const el = document.getElementById('my-clubs-list');
   if(!el) return;
@@ -6560,13 +6592,16 @@ async function openClubDetail(clubId){
     const club = rows[0];
     if(!club){ body.innerHTML = '<div class="empty">Club not found.</div>'; return; }
     const isOwner = isSignedIn() && session.user.id === club.owner_user_id;
-    const [memberRows, pendingRows, clubComps, insightRows] = await Promise.all([
+    const myClubCompId = getMyFishermanId();
+    const [memberRows, pendingRows, clubComps, insightRows, meetRows] = await Promise.all([
       loadClubMembers(clubId),
       isOwner ? loadClubPendingRequests(clubId) : Promise.resolve([]),
       sbGet('competitions?select=*&club_id=eq.'+clubId+'&order=start_date.desc'),
-      sbRpc('club_insights', {p_club_id: clubId}).catch(()=>[])
+      sbRpc('club_insights', {p_club_id: clubId}).catch(()=>[]),
+      loadClubMeets(clubId)
     ]);
     const insights = insightRows && insightRows[0];
+    const meetRsvps = await loadClubMeetRsvps(meetRows.map(m=>m.id));
     const nameOf = id => { const p = people.find(x=>x.id===id); return p ? p.name : 'Unknown'; };
     const joinLink = window.location.origin + window.location.pathname + '?joinclub=' + clubId;
 
@@ -6598,6 +6633,41 @@ async function openClubDetail(clubId){
       ? clubComps.map(c=> `<button type="button" class="mini-btn" data-open-club-comp="${c.id}" style="display:block;width:100%;text-align:left;margin-bottom:6px;">${escapeHtml(c.name)}${c.start_date ? ' · ' + escapeHtml(c.start_date) : ''}</button>`).join('')
       : '<div class="pc-line muted">No club competitions yet - create one from the Competitions tab and pick this club.</div>';
 
+    const visibleMeets = meetRows.filter(m=> m.approved || isOwner || m.created_by === myClubCompId);
+    html += '<p class="sub-heading" style="margin-top:14px;">Upcoming meets</p>';
+    html += visibleMeets.length
+      ? visibleMeets.map(m=>{
+          const going = meetRsvps.filter(r=>r.meet_id===m.id);
+          const amGoing = myClubCompId && going.some(r=>r.fisherman_id===myClubCompId);
+          const whenStr = m.meet_date + (m.start_time ? ' · ' + String(m.start_time).slice(0,5) : '') + (m.end_time ? '–' + String(m.end_time).slice(0,5) : '');
+          const canRemove = isOwner || m.created_by === myClubCompId;
+          return `<div class="profile-catch" style="text-align:left;">
+            <div class="pc-line"><b>${escapeHtml(m.title)}</b>${m.approved ? '' : ' <span class="muted">(pending approval)</span>'}</div>
+            <div class="pc-line muted">${escapeHtml(whenStr)}${m.venue_text ? ' · ' + escapeHtml(m.venue_text) : ''}</div>
+            ${m.note ? `<div class="pc-line muted">${escapeHtml(m.note)}</div>` : ''}
+            <div class="pc-line muted">${going.length} going</div>
+            <div style="display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;">
+              ${myClubCompId ? `<button type="button" class="mini-btn" data-meet-rsvp="${m.id}" data-going="${amGoing ? '0' : '1'}">${amGoing ? "Can't make it" : "I'm in"}</button>` : ''}
+              ${(!m.approved && isOwner) ? `<button type="button" class="mini-btn" data-approve-meet="${m.id}">Approve</button>` : ''}
+              ${canRemove ? `<button type="button" class="mini-btn danger" data-remove-meet="${m.id}">${m.approved ? 'Cancel' : 'Reject'}</button>` : ''}
+            </div>
+          </div>`;
+        }).join('')
+      : '<div class="pc-line muted">No meets planned yet.</div>';
+    html += `<button type="button" class="mini-btn" id="club-new-meet-toggle-btn" style="margin-top:6px;">+ New meet</button>
+      <div id="club-new-meet-form" style="display:none;margin-top:8px;">
+        <div class="field"><label>Title</label><input type="text" id="club-new-meet-title" maxlength="100" placeholder="Sunday social at Vaal Dam"></div>
+        <div class="field"><label>Venue (optional)</label><input type="text" id="club-new-meet-venue" maxlength="100"></div>
+        <div class="field"><label>Date</label><input type="date" id="club-new-meet-date"></div>
+        <div style="display:flex;gap:8px;">
+          <div class="field" style="flex:1;"><label>Start time</label><input type="time" id="club-new-meet-start"></div>
+          <div class="field" style="flex:1;"><label>End time (optional)</label><input type="time" id="club-new-meet-end"></div>
+        </div>
+        <div class="field"><label>Note (optional)</label><input type="text" id="club-new-meet-note" maxlength="200"></div>
+        <button type="button" class="mini-btn" id="club-new-meet-save-btn">Create meet</button>
+        <div class="status" id="club-new-meet-status"></div>
+      </div>`;
+
     html += `<p class="sub-heading" style="margin-top:14px;">Invite</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
         <input type="text" id="club-join-link" readonly value="${escapeHtml(joinLink)}" style="flex:1;min-width:180px;">
@@ -6626,6 +6696,55 @@ async function openClubDetail(clubId){
         const comp = clubComps.find(c=>c.id===btn.dataset.openClubComp);
         if(comp) openCompetitionDetail(comp, null);
       });
+    });
+    body.querySelectorAll('[data-meet-rsvp]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        btn.disabled = true;
+        try{ await toggleClubMeetRsvp(btn.dataset.meetRsvp, btn.dataset.going === '1'); openClubDetail(clubId); }
+        catch(e){ console.error(e); btn.disabled = false; }
+      });
+    });
+    body.querySelectorAll('[data-approve-meet]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        btn.disabled = true;
+        try{ await approveClubMeet(btn.dataset.approveMeet); openClubDetail(clubId); }
+        catch(e){ console.error(e); btn.disabled = false; }
+      });
+    });
+    body.querySelectorAll('[data-remove-meet]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        if(!confirm('Remove this meet?')) return;
+        btn.disabled = true;
+        try{ await removeClubMeet(btn.dataset.removeMeet); openClubDetail(clubId); }
+        catch(e){ console.error(e); btn.disabled = false; }
+      });
+    });
+    const newMeetToggleBtn = document.getElementById('club-new-meet-toggle-btn');
+    if(newMeetToggleBtn) newMeetToggleBtn.addEventListener('click', ()=>{
+      const form = document.getElementById('club-new-meet-form');
+      form.style.display = form.style.display === 'none' ? 'block' : 'none';
+    });
+    const newMeetSaveBtn = document.getElementById('club-new-meet-save-btn');
+    if(newMeetSaveBtn) newMeetSaveBtn.addEventListener('click', async ()=>{
+      const st = document.getElementById('club-new-meet-status');
+      const title = document.getElementById('club-new-meet-title').value.trim();
+      const meetDate = document.getElementById('club-new-meet-date').value;
+      if(!title || !meetDate){ st.textContent = 'Title and date are required.'; return; }
+      newMeetSaveBtn.disabled = true;
+      try{
+        await createClubMeet(clubId, {
+          title, meetDate,
+          venueText: document.getElementById('club-new-meet-venue').value.trim(),
+          startTime: document.getElementById('club-new-meet-start').value,
+          endTime: document.getElementById('club-new-meet-end').value,
+          note: document.getElementById('club-new-meet-note').value.trim()
+        });
+        openClubDetail(clubId);
+      }catch(e){
+        console.error(e);
+        st.textContent = 'Could not create: ' + (e.message || 'try again');
+        newMeetSaveBtn.disabled = false;
+      }
     });
     const copyBtn = document.getElementById('club-join-link-copy-btn');
     if(copyBtn) copyBtn.addEventListener('click', async ()=>{
