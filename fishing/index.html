@@ -21936,6 +21936,12 @@ function renderCompetitionEditForm(comp, containerEl){
       <label>Zone radius (metres)</label>
       <input type="number" min="50" max="20000" step="50" class="comp-edit-zone-radius" value="${comp.zone_radius_m || 1500}">
     </div>
+    <p class="sub-heading">Venue privacy</p>
+    <p class="pc-line muted">Hide the exact dam name on the public spectator page for a while after the competition starts — standings still show, just not where. Set to 0 to show it right away, as today.</p>
+    <div class="field">
+      <label>Hide venue name for (hours)</label>
+      <input type="number" min="0" max="168" step="1" class="comp-edit-venue-hide-hours" value="${comp.venue_hide_hours || 0}">
+    </div>
     ${comp.scope === 'private' ? '' : `
     <p class="sub-heading">Sponsor</p>
     <p class="pc-line muted">A small logo and link on the public spectator standings page - and the report a sponsor actually asks for: how many people saw it.</p>
@@ -22085,7 +22091,8 @@ function renderCompetitionEditForm(comp, containerEl){
         sponsor_link_url: (containerEl.querySelector('.comp-edit-sponsor-link')?.value || '').trim() || null,
         latitude: compEditZoneLat,
         longitude: compEditZoneLng,
-        zone_radius_m: parseInt(containerEl.querySelector('.comp-edit-zone-radius').value, 10) || 1500
+        zone_radius_m: parseInt(containerEl.querySelector('.comp-edit-zone-radius').value, 10) || 1500,
+        venue_hide_hours: parseInt(containerEl.querySelector('.comp-edit-venue-hide-hours').value, 10) || 0
       });
       if(isPro() && (containerEl.querySelector('.comp-edit-require-fish').checked || containerEl.querySelector('.comp-edit-require-scale').checked)) markProFeatureUsed('competition_pro_tools');
       delete competitionRulesCache[comp.id];
@@ -23109,6 +23116,18 @@ function specSpan(ms){
   return mm + 'm';
 }
 
+function competitionVenueRevealAt(comp){
+  if(!comp.venue_hide_hours) return null;
+  const startAt = new Date(comp.start_date + 'T' + (comp.start_time || '00:00').slice(0,5) + ':00');
+  return new Date(startAt.getTime() + comp.venue_hide_hours * 3600000);
+}
+function spectatorVenueLabel(comp){
+  const revealAt = competitionVenueRevealAt(comp);
+  if(revealAt && Date.now() < revealAt.getTime()){
+    return 'Venue hidden until ' + fmtDateTime(revealAt, {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+  }
+  return comp.dam || 'No venue set';
+}
 function specMetricLabel(comp){
   return comp.metric==='catch_count' ? 'most catches'
     : (comp.metric==='biggest_fish' ? 'biggest single fish' : 'biggest bag');
@@ -23134,7 +23153,7 @@ function renderSpectatorHeader(){
     : '';
   el.innerHTML = `
     <div class="spec-top"><span class="spec-badge ${ended ? 'done' : (live ? 'live' : 'soon')}">${badge}</span><span class="spec-timing">${escapeHtml(timing)}</span></div>
-    <p class="pc-line muted">${escapeHtml(comp.dam || 'No venue set')} · ${escapeHtml(fmtDate(startAt))} – ${escapeHtml(fmtDate(endAt))} · ranked by ${specMetricLabel(comp)}${compSpeciesFilters(comp).length ? ' · ' + escapeHtml(compSpeciesFilters(comp).join(', ')) + ' only' : ''}</p>
+    <p class="pc-line muted">${escapeHtml(spectatorVenueLabel(comp))} · ${escapeHtml(fmtDate(startAt))} – ${escapeHtml(fmtDate(endAt))} · ranked by ${specMetricLabel(comp)}${compSpeciesFilters(comp).length ? ' · ' + escapeHtml(compSpeciesFilters(comp).join(', ')) + ' only' : ''}</p>
     <p class="pc-line muted">Updated ${agoText}</p>
     ${sponsorHtml ? `<div style="margin-top:8px;">${sponsorHtml}</div>` : ''}`;
 }
