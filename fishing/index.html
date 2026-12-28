@@ -22145,7 +22145,30 @@ async function renderCompetitions(){
   const comps = await loadCompetitions();
   if(comps.length===0){ el.innerHTML = '<div class="empty">No competitions yet.</div>'; return; }
 
+  // Calendar ordering: live first, then upcoming (soonest first), then
+  // finished (most recent first), undated ones last - this is the
+  // "competitions calendar" view, scanning top to bottom tells you what's
+  // on now, what's coming, then history. Visibility filtering (private/
+  // club) still happens per-item inside the loop below.
+  const nowForSort = new Date();
+  const compGroup = c=>{
+    if(!c.start_date || !c.end_date) return 'other';
+    if(competitionHasEnded(c, nowForSort)) return 'finished';
+    if(competitionIsLive(c, nowForSort)) return 'live';
+    return 'upcoming';
+  };
+  const groupRank = {live: 0, upcoming: 1, finished: 2, other: 3};
+  const groupLabel = {live: '🟢 Live now', upcoming: '📅 Upcoming', finished: 'Finished', other: ''};
+  comps.sort((a, b)=>{
+    const ga = compGroup(a), gb = compGroup(b);
+    if(groupRank[ga] !== groupRank[gb]) return groupRank[ga] - groupRank[gb];
+    const da = a.start_date ? new Date(a.start_date) : 0, db = b.start_date ? new Date(b.start_date) : 0;
+    if(ga === 'finished') return db - da;
+    return da - db;
+  });
+
   const parts = [];
+  let lastGroup = null;
   for(const c of comps){
     const participantIds = await loadCompetitionParticipants(c.id);
     const canDelete = isSuperUser() || (isSignedIn() && session.user.id === c.creator_user_id);
@@ -22165,6 +22188,12 @@ async function renderCompetitions(){
     if(c.club_id && !canDelete && !amParticipating){
       const isMember = await isApprovedClubMember(c.club_id, myCompId);
       if(!isMember) continue;
+    }
+
+    const thisGroup = compGroup(c);
+    if(thisGroup !== lastGroup){
+      if(groupLabel[thisGroup]) parts.push(`<p class="sub-heading" style="${lastGroup ? 'margin-top:18px;' : ''}">${groupLabel[thisGroup]}</p>`);
+      lastGroup = thisGroup;
     }
 
     // Live standings from real catches, if the competition has a date range
