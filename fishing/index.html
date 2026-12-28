@@ -1114,6 +1114,7 @@
 
       <div id="home-active-session" style="display:none;"></div>
       <div id="home-competitions" style="margin-bottom:14px;"></div>
+      <div id="home-fish-of-week" style="display:none;margin-bottom:14px;"></div>
       <div id="home-restock-banner" style="display:none;margin-bottom:14px;"></div>
 
       <div id="home-before-you-go" style="display:none;margin-bottom:14px;"></div>
@@ -2773,6 +2774,19 @@
     </div>
     <div id="notif-list"><div class="empty">No notifications yet — you'll hear when someone follows you, likes a catch, or adds you to a competition.</div></div>
     <button class="primary-btn" id="notif-close" style="margin-top:14px;">Close</button>
+  </div>
+</dialog>
+
+<dialog id="fotw-consent-modal" closedby="any" aria-label="Fish of the Week">
+  <div class="modal-card">
+    <h3 style="margin-top:0;">🏆 Your catch was picked as Fish of the Week!</h3>
+    <div id="fotw-consent-body"></div>
+    <label class="check-row"><input type="checkbox" id="fotw-consent-checkbox"> I agree PK Fishing may feature this photo and my name publicly, and may use it for marketing (social media, website, ads).</label>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button type="button" class="primary-btn" id="fotw-accept-btn" disabled>Accept — get 14 days of Pro</button>
+      <button type="button" class="mini-btn" id="fotw-decline-btn">No thanks</button>
+    </div>
+    <div class="status" id="fotw-consent-status"></div>
   </div>
 </dialog>
 
@@ -8104,6 +8118,8 @@ async function goToNotificationTarget(n){
     // banner reaches the Tackle Box tab.
     goToTab('plan');
     openPlanDetail(n.target_id);
+  }else if(n.target_type === 'fish_of_the_week'){
+    openFishOfWeekConsent(n.target_id);
   }
 }
 
@@ -20486,6 +20502,87 @@ function renderLaunchBanner(){
     el.innerHTML = '';
   });
 }
+// Fish of the Week - lazy weekly pick (biggest qualifying catch from the
+// last 7 days, Feed-visible anglers only), shown publicly only once the
+// chosen angler has explicitly consented. Selection and consent both live
+// server-side (get_or_create_fish_of_the_week / respond_fish_of_the_week)
+// so nothing unconsented is ever exposed by a client bug.
+let fotwPendingId = null;
+async function renderHomeFishOfWeek(){
+  const wrap = document.getElementById('home-fish-of-week');
+  if(!wrap) return;
+  try{
+    await sbRpc('get_or_create_fish_of_the_week', {});
+    const rows = await sbRpc('get_fish_of_the_week_public', {});
+    const row = rows && rows[0];
+    if(!row){ wrap.style.display = 'none'; wrap.innerHTML = ''; return; }
+    wrap.style.display = 'block';
+    wrap.innerHTML = `<section class="card" style="padding:14px;">
+      <h2 style="font-size:15px;margin:0 0 10px;">🏆 Fish of the Week</h2>
+      ${row.photo ? `<img src="${escapeHtml(row.photo)}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;margin-bottom:8px;">` : ''}
+      <p class="pc-line"><b>${escapeHtml(row.fisherman_name || 'An angler')}</b>${row.species ? ' — ' + escapeHtml(row.species) : ''}${row.weight ? ' · ' + formatWeight(row.weight) : ''}</p>
+    </section>`;
+  }catch(e){ console.error('renderHomeFishOfWeek failed', e); wrap.style.display = 'none'; }
+}
+async function openFishOfWeekConsent(fotwId){
+  fotwPendingId = fotwId;
+  const body = document.getElementById('fotw-consent-body');
+  const checkbox = document.getElementById('fotw-consent-checkbox');
+  const acceptBtn = document.getElementById('fotw-accept-btn');
+  const status = document.getElementById('fotw-consent-status');
+  checkbox.checked = false;
+  acceptBtn.disabled = true;
+  status.textContent = '';
+  body.innerHTML = '<div class="empty">Loading...</div>';
+  document.getElementById('fotw-consent-modal').showModal();
+  try{
+    const rows = await sbGet('fish_of_the_week?id=eq.'+fotwId+'&select=catch_id,status');
+    const fw = rows[0];
+    if(!fw || fw.status !== 'selected'){
+      body.innerHTML = '<p class="pc-line muted">This one has already been responded to.</p>';
+      acceptBtn.style.display = 'none';
+      document.getElementById('fotw-decline-btn').style.display = 'none';
+      return;
+    }
+    const catches = await sbGet('catches?id=eq.'+fw.catch_id+'&select=fish_type,weight,photos,photo');
+    const c = catches[0] || {};
+    const photos = c.photos ? (typeof c.photos === 'string' ? JSON.parse(c.photos) : c.photos) : (c.photo ? [c.photo] : []);
+    body.innerHTML = `${photos[0] ? `<img src="${escapeHtml(photos[0])}" alt="" style="width:100%;max-height:220px;object-fit:cover;border-radius:10px;margin-bottom:8px;">` : ''}
+      <p class="pc-line">${c.fish_type ? escapeHtml(c.fish_type) : 'Your catch'}${c.weight ? ' · ' + formatWeight(c.weight) : ''}</p>
+      <p class="pc-line muted">Would you like it featured publicly on PK Fishing, with your name?</p>`;
+  }catch(e){
+    console.error(e);
+    body.innerHTML = '<p class="pc-line muted">Could not load this catch.</p>';
+  }
+}
+document.getElementById('fotw-consent-checkbox').addEventListener('change', ()=>{
+  document.getElementById('fotw-accept-btn').disabled = !document.getElementById('fotw-consent-checkbox').checked;
+});
+document.getElementById('fotw-accept-btn').addEventListener('click', async ()=>{
+  if(!fotwPendingId) return;
+  const btn = document.getElementById('fotw-accept-btn');
+  const status = document.getElementById('fotw-consent-status');
+  btn.disabled = true;
+  try{
+    await sbRpc('respond_fish_of_the_week', {p_id: fotwPendingId, p_accept: true});
+    status.textContent = 'Nice one — 14 days of Pro is on your account.';
+    setTimeout(()=>{ document.getElementById('fotw-consent-modal').close(); renderHomeFishOfWeek(); }, 1200);
+  }catch(e){
+    console.error(e);
+    status.textContent = 'Could not save: ' + (e.message || 'try again');
+    btn.disabled = false;
+  }
+});
+document.getElementById('fotw-decline-btn').addEventListener('click', async ()=>{
+  if(!fotwPendingId) return;
+  const btn = document.getElementById('fotw-decline-btn');
+  btn.disabled = true;
+  try{
+    await sbRpc('respond_fish_of_the_week', {p_id: fotwPendingId, p_accept: false});
+    document.getElementById('fotw-consent-modal').close();
+  }catch(e){ console.error(e); btn.disabled = false; }
+});
+
 async function renderHome(){
   const startBtn = document.getElementById('home-start-session');
   const activeWrap = document.getElementById('home-active-session');
@@ -20560,6 +20657,7 @@ async function renderHome(){
   renderHomeWeek();
   renderHomeRestockBanner();
   renderHomeBeforeYouGo();
+  renderHomeFishOfWeek();
 
   // Any competitions you're in that are live right now
   try{
