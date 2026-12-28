@@ -1140,6 +1140,10 @@
         <span class="more-icon"><i class="ti ti-user-plus" aria-hidden="true"></i></span>
         <span><b>Friends</b><br><span class="pc-line muted">Send and accept friend requests</span></span>
       </button>
+      <button type="button" class="more-link" id="open-clubs-btn">
+        <span class="more-icon"><i class="ti ti-users" aria-hidden="true"></i></span>
+        <span><b>Clubs</b><br><span class="pc-line muted">Members, join requests and club-only competitions</span></span>
+      </button>
       <button type="button" class="more-link" data-goto="tackle">
         <span class="more-icon"><i class="ti ti-fish" aria-hidden="true"></i></span>
         <span><b>Tackle Box</b><br><span class="pc-line muted">Your rods, reels, bait, dips and rigs</span></span>
@@ -1843,6 +1847,10 @@
         <label class="check-row"><input type="checkbox" id="competition-creator-fishing" checked> I'm fishing this one too</label>
         <label class="check-row" id="competition-attach-session-row" style="display:none;"><input type="checkbox" id="competition-attach-session" checked> Count my session that's already running (catches from the competition start time)</label>
         <label class="check-row"><input type="checkbox" id="competition-private-challenge"> Keep this private — a friend challenge, up to 5 anglers, never shown to anyone else</label>
+        <div class="field" id="competition-club-field" style="margin-top:8px;">
+          <label>Club competition (optional)</label>
+          <select id="competition-club-select"><option value="">None — open to anyone</option></select>
+        </div>
         <button class="primary-btn" id="competition-create-btn" style="margin-top:10px;">Create competition</button>
         <div class="status" id="competition-create-status"></div>
       </details>
@@ -2569,6 +2577,40 @@
       <p class="sub-heading">Your friends</p>
       <div id="friends-list"></div>
     </div>
+  </div>
+</dialog>
+
+<dialog id="clubs-modal" closedby="any" aria-label="Clubs">
+  <div class="modal-card" style="position:relative;">
+    <button type="button" id="clubs-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
+    <h3 style="margin-top:0;">Clubs</h3>
+    <p class="pc-line muted">Free to create and join - a club doesn't need its own subscription, it just organises members who each use whatever plan they already have.</p>
+
+    <div style="margin-top:10px;">
+      <p class="sub-heading">My clubs</p>
+      <div id="my-clubs-list"><div class="empty">Loading...</div></div>
+    </div>
+
+    <details style="margin-top:16px;">
+      <summary class="sub-heading" style="cursor:pointer;">Start a club</summary>
+      <div class="field">
+        <label>Name</label>
+        <input type="text" maxlength="100" id="club-create-name" placeholder="e.g. Vaal Dam Carp Club" autocomplete="pk-field-40" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <div class="field">
+        <label>Description (optional)</label>
+        <input type="text" maxlength="300" id="club-create-description" placeholder="What's this club about?" autocomplete="pk-field-41" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
+      </div>
+      <button type="button" class="primary-btn" id="club-create-btn" style="margin-top:6px;">Create club</button>
+      <div class="status" id="club-create-status"></div>
+    </details>
+  </div>
+</dialog>
+
+<dialog id="club-detail-modal" closedby="any" aria-label="Club">
+  <div class="modal-card" style="position:relative;">
+    <button type="button" id="club-detail-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
+    <div id="club-detail-body" style="text-align:left;"></div>
   </div>
 </dialog>
 
@@ -6414,6 +6456,7 @@ await loadTackleCategoryOptions();
     checkPendingFollow();
     checkPendingSharedSession();
     checkPendingStartVenue();
+    checkPendingClubJoin();
   }catch(e){
     console.error(e);
     st.textContent = e.message || 'Could not sign in.';
@@ -6448,6 +6491,217 @@ document.getElementById('open-friends-btn').addEventListener('click', ()=>{
 document.getElementById('friends-x').addEventListener('click', ()=>{
   document.getElementById('friends-modal').close();
 });
+
+// ---------- Clubs ----------
+// Maybes "Clubs" - free layer on individual Pro plans (no club-level
+// subscription), anyone can create one, joining needs the owner's
+// approval - same self-request-then-approve shape as a competition
+// invite-link request, just a second table instead of reusing that one.
+async function loadMyClubs(){
+  const myId = getMyFishermanId();
+  if(!myId || !isSignedIn()) return [];
+  try{
+    const owned = await sbGet('clubs?owner_user_id=eq.'+encodeURIComponent(session.user.id));
+    const memberships = await sbGet('club_members?select=club_id&fisherman_id=eq.'+myId+'&status=eq.approved');
+    const memberClubIds = memberships.map(m=>m.club_id).filter(id=> !owned.some(o=>o.id===id));
+    const memberClubs = memberClubIds.length ? await sbGet('clubs?id=in.('+memberClubIds.join(',')+')') : [];
+    return [...owned, ...memberClubs];
+  }catch(e){ console.error('loadMyClubs failed', e); return []; }
+}
+async function loadClubMembers(clubId){
+  try{ return await sbGet('club_members?select=fisherman_id&club_id=eq.'+clubId+'&status=eq.approved'); }
+  catch(e){ console.error('loadClubMembers failed', e); return []; }
+}
+async function loadClubPendingRequests(clubId){
+  try{ return await sbGet('club_members?select=id,fisherman_id&club_id=eq.'+clubId+'&status=eq.pending'); }
+  catch(e){ console.error('loadClubPendingRequests failed', e); return []; }
+}
+// Used by the competitions visibility filter - a club competition is only
+// shown in the browseable list to an approved member of that club.
+async function isApprovedClubMember(clubId, fishermanId){
+  if(!clubId || !fishermanId) return false;
+  try{
+    const rows = await sbGet('club_members?select=id&club_id=eq.'+clubId+'&fisherman_id=eq.'+fishermanId+'&status=eq.approved&limit=1');
+    return rows.length > 0;
+  }catch(e){ console.error('isApprovedClubMember failed', e); return false; }
+}
+async function approveClubMember(rowId){ await sbPatch('club_members', 'id=eq.'+rowId, {status: 'approved'}); }
+async function rejectClubMember(rowId){ await sbDelete('club_members', 'id=eq.'+rowId); }
+async function leaveClub(clubId){
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  await sbDelete('club_members', 'club_id=eq.'+clubId+'&fisherman_id=eq.'+myId);
+}
+
+async function renderMyClubsList(){
+  const el = document.getElementById('my-clubs-list');
+  if(!el) return;
+  el.innerHTML = '<div class="empty">Loading...</div>';
+  const clubs = await loadMyClubs();
+  if(!clubs.length){ el.innerHTML = '<div class="empty">No clubs yet.</div>'; return; }
+  el.innerHTML = clubs.map(c=>{
+    const isOwner = isSignedIn() && c.owner_user_id === session.user.id;
+    return `<button type="button" class="club-row-btn" data-club="${c.id}" style="display:block;width:100%;text-align:left;background:var(--card-bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px;font-family:inherit;cursor:pointer;">
+      <b>${escapeHtml(c.name)}</b>${isOwner ? ' <span class="pc-line muted">(owner)</span>' : ''}
+      ${c.description ? '<div class="pc-line muted">' + escapeHtml(c.description) + '</div>' : ''}
+    </button>`;
+  }).join('');
+  el.querySelectorAll('.club-row-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=> openClubDetail(btn.dataset.club));
+  });
+}
+
+async function openClubDetail(clubId){
+  const body = document.getElementById('club-detail-body');
+  body.innerHTML = '<div class="empty">Loading...</div>';
+  document.getElementById('club-detail-modal').showModal();
+  try{
+    const rows = await sbGet('clubs?select=*&id=eq.'+clubId);
+    const club = rows[0];
+    if(!club){ body.innerHTML = '<div class="empty">Club not found.</div>'; return; }
+    const isOwner = isSignedIn() && session.user.id === club.owner_user_id;
+    const [memberRows, pendingRows, clubComps] = await Promise.all([
+      loadClubMembers(clubId),
+      isOwner ? loadClubPendingRequests(clubId) : Promise.resolve([]),
+      sbGet('competitions?select=*&club_id=eq.'+clubId+'&order=start_date.desc')
+    ]);
+    const nameOf = id => { const p = people.find(x=>x.id===id); return p ? p.name : 'Unknown'; };
+    const joinLink = window.location.origin + window.location.pathname + '?joinclub=' + clubId;
+
+    let html = `<h3 style="margin-top:0;">${escapeHtml(club.name)}</h3>`;
+    if(club.description) html += `<p class="pc-line muted">${escapeHtml(club.description)}</p>`;
+    html += `<p class="sub-heading" style="margin-top:14px;">Members (${memberRows.length})</p>`;
+    html += memberRows.length
+      ? '<ul class="ins-list">' + memberRows.map(m=> '<li class="ins-row"><div class="ins-row-top"><div class="ins-main">' + escapeHtml(nameOf(m.fisherman_id)) + '</div></div></li>').join('') + '</ul>'
+      : '<div class="empty">No members yet.</div>';
+
+    if(isOwner && pendingRows.length){
+      html += '<p class="sub-heading" style="margin-top:14px;">Join requests</p>';
+      html += pendingRows.map(r=> `<div class="profile-catch" style="text-align:left;"><div class="pc-line">${escapeHtml(nameOf(r.fisherman_id))}</div>
+        <div style="display:flex;gap:8px;margin-top:6px;">
+          <button type="button" class="mini-btn" data-approve-club-request="${r.id}">Approve</button>
+          <button type="button" class="mini-btn danger" data-reject-club-request="${r.id}">Reject</button>
+        </div></div>`).join('');
+    }
+
+    html += '<p class="sub-heading" style="margin-top:14px;">Club competitions</p>';
+    html += clubComps.length
+      ? clubComps.map(c=> `<button type="button" class="mini-btn" data-open-club-comp="${c.id}" style="display:block;width:100%;text-align:left;margin-bottom:6px;">${escapeHtml(c.name)}${c.start_date ? ' · ' + escapeHtml(c.start_date) : ''}</button>`).join('')
+      : '<div class="pc-line muted">No club competitions yet - create one from the Competitions tab and pick this club.</div>';
+
+    html += `<p class="sub-heading" style="margin-top:14px;">Invite</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <input type="text" id="club-join-link" readonly value="${escapeHtml(joinLink)}" style="flex:1;min-width:180px;">
+        <button type="button" class="mini-btn" id="club-join-link-copy-btn">Copy</button>
+      </div>`;
+    if(!isOwner) html += `<button type="button" class="mini-btn danger" id="club-leave-btn" style="margin-top:14px;">Leave club</button>`;
+    html += `<div class="status" id="club-detail-status"></div>`;
+    body.innerHTML = html;
+
+    body.querySelectorAll('[data-approve-club-request]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        btn.disabled = true;
+        try{ await approveClubMember(btn.dataset.approveClubRequest); openClubDetail(clubId); }
+        catch(e){ console.error(e); btn.disabled = false; }
+      });
+    });
+    body.querySelectorAll('[data-reject-club-request]').forEach(btn=>{
+      btn.addEventListener('click', async ()=>{
+        btn.disabled = true;
+        try{ await rejectClubMember(btn.dataset.rejectClubRequest); openClubDetail(clubId); }
+        catch(e){ console.error(e); btn.disabled = false; }
+      });
+    });
+    body.querySelectorAll('[data-open-club-comp]').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const comp = clubComps.find(c=>c.id===btn.dataset.openClubComp);
+        if(comp) openCompetitionDetail(comp, null);
+      });
+    });
+    const copyBtn = document.getElementById('club-join-link-copy-btn');
+    if(copyBtn) copyBtn.addEventListener('click', async ()=>{
+      try{
+        await navigator.clipboard.writeText(joinLink);
+        const orig = copyBtn.textContent; copyBtn.textContent = 'Copied!';
+        setTimeout(()=> copyBtn.textContent = orig, 1600);
+      }catch(e){}
+    });
+    const leaveBtn = document.getElementById('club-leave-btn');
+    if(leaveBtn) leaveBtn.addEventListener('click', async ()=>{
+      if(!confirm('Leave "' + club.name + '"?')) return;
+      await leaveClub(clubId);
+      document.getElementById('club-detail-modal').close();
+      renderMyClubsList();
+    });
+  }catch(e){
+    console.error(e);
+    body.innerHTML = '<div class="empty">Could not load this club.</div>';
+  }
+}
+
+document.getElementById('open-clubs-btn').addEventListener('click', ()=>{
+  document.getElementById('clubs-modal').showModal();
+  renderMyClubsList();
+});
+document.getElementById('clubs-x').addEventListener('click', ()=> document.getElementById('clubs-modal').close());
+document.getElementById('club-detail-x').addEventListener('click', ()=> document.getElementById('club-detail-modal').close());
+document.getElementById('club-create-btn').addEventListener('click', async ()=>{
+  const st = document.getElementById('club-create-status');
+  const nameEl = document.getElementById('club-create-name');
+  const descEl = document.getElementById('club-create-description');
+  const name = nameEl.value.trim();
+  if(!name){ st.textContent = 'Enter a name.'; return; }
+  if(!isSignedIn()){ st.textContent = 'Sign in first.'; return; }
+  st.textContent = 'Creating...';
+  try{
+    const id = uid();
+    await sbPost('clubs', {id, name, description: descEl.value.trim() || null, owner_user_id: session.user.id});
+    nameEl.value = ''; descEl.value = '';
+    st.textContent = 'Created.';
+    setTimeout(()=> st.textContent='', 1200);
+    renderMyClubsList();
+  }catch(e){
+    console.error(e);
+    st.textContent = 'Could not create: ' + (e.message || 'unknown error');
+  }
+});
+
+// Join-by-link, same hold-until-signed-in pattern as the competition
+// invite link (handleCompetitionInvite) and ?startVenue=.
+let pendingClubJoin = null;
+function clearClubJoinParam(){
+  try{
+    const url = new URL(window.location.href);
+    url.searchParams.delete('joinclub');
+    window.history.replaceState({}, '', url.toString());
+  }catch(e){}
+}
+async function handleClubInvite(){
+  const clubId = pendingClubJoin || new URLSearchParams(window.location.search).get('joinclub');
+  if(!clubId) return;
+  if(!isSignedIn()){ pendingClubJoin = clubId; return; }
+  pendingClubJoin = null;
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  try{
+    const rows = await sbGet('clubs?select=id,name&id=eq.'+clubId);
+    const club = rows[0];
+    if(!club){ alert('That club link is no longer valid.'); clearClubJoinParam(); return; }
+    const existing = await sbGet('club_members?select=status&club_id=eq.'+clubId+'&fisherman_id=eq.'+myId);
+    if(existing.length){
+      alert(existing[0].status === 'approved' ? 'You\'re already in "' + club.name + '".' : 'You\'ve already asked to join "' + club.name + '" — waiting on the owner.');
+      clearClubJoinParam();
+      return;
+    }
+    if(!confirm('Ask to join "' + club.name + '"?')){ clearClubJoinParam(); return; }
+    await sbPost('club_members', {id: uid(), club_id: clubId, fisherman_id: myId, status: 'pending'});
+    alert('Request sent — the club owner needs to approve you before you\'re in.');
+    clearClubJoinParam();
+  }catch(e){ console.error(e); clearClubJoinParam(); }
+}
+function checkPendingClubJoin(){
+  if(pendingClubJoin && isSignedIn()) handleClubInvite();
+}
 
 document.getElementById('friend-search-btn').addEventListener('click', async ()=>{
   const resultEl = document.getElementById('friend-search-result');
@@ -11257,10 +11511,14 @@ async function renderActiveCompetitionsBar(){
     const mine = comps.filter(c=>{
       const participants = participantsByComp[c.id] || [];
       if(participants.includes(myId)) return true;
-      // A friend challenge never surfaces as "open to join" just because
-      // nobody's joined yet - unlike a public competition, zero
-      // participants doesn't mean "anyone's welcome", it just means new.
-      if(c.scope === 'private') return false;
+      // A friend challenge or club competition never surfaces as "open to
+      // join" just because nobody's joined yet - unlike a public
+      // competition, zero participants doesn't mean "anyone's welcome", it
+      // just means new. A club member who hasn't joined this specific
+      // competition yet will still find it via the Clubs screen or the
+      // main Competitions list, both of which do a real membership check -
+      // this banner is just a quick nudge, not the only way to discover it.
+      if(c.scope === 'private' || c.club_id) return false;
       return participants.length === 0;
     });
     if(!mine.length){ bar.style.display = 'none'; return; }
@@ -20185,9 +20443,10 @@ async function renderHome(){
     for(const c of comps){
       const participants = await loadCompetitionParticipants(c.id);
       if(participants.includes(myId)) mine.push(c);
-      // Same as the mobile Home banner - a private challenge never counts
-      // as "open to join" just because it's still empty.
-      else if(c.scope !== 'private' && participants.length === 0) mine.push(c);
+      // Same as the mobile Home banner - a private challenge or club
+      // competition never counts as "open to join" just because it's
+      // still empty.
+      else if(c.scope !== 'private' && !c.club_id && participants.length === 0) mine.push(c);
     }
     compWrap.innerHTML = mine.map(c=>{
       const metricLabel = c.metric==='catch_count' ? 'most catches'
@@ -21838,6 +22097,14 @@ async function renderCompetitions(){
       const me = people.find(p=>p.user_id === session.user.id);
       fishtypeSel.innerHTML = speciesCheckboxesHtml(getAllSpeciesFor(me), [], 'competition-fishtype-cb');
     }
+    const clubSel = document.getElementById('competition-club-select');
+    if(clubSel){
+      const myClubsForSelect = await loadMyClubs();
+      const keepVal = clubSel.value;
+      clubSel.innerHTML = '<option value="">None — open to anyone</option>' +
+        myClubsForSelect.map(c=> `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+      if(myClubsForSelect.some(c=>c.id===keepVal)) clubSel.value = keepVal;
+    }
     renderCompetitionSelectedPills();
     renderCompetitionAnglerSearch();
   }else{
@@ -21863,6 +22130,14 @@ async function renderCompetitions(){
     // spectator link, same as any competition - this only hides it from
     // casual discovery, not from the people it was actually shared with.
     if(c.scope === 'private' && !canDelete && !amParticipating) continue;
+    // A club competition is visible to approved members of that club only -
+    // checked against club_members directly rather than this competition's
+    // own participants, since a club member browsing the list to decide
+    // whether to join hasn't necessarily joined THIS competition yet.
+    if(c.club_id && !canDelete && !amParticipating){
+      const isMember = await isApprovedClubMember(c.club_id, myCompId);
+      if(!isMember) continue;
+    }
 
     // Live standings from real catches, if the competition has a date range
     let standingsHtml = '';
@@ -21900,7 +22175,7 @@ async function renderCompetitions(){
     }
 
     parts.push(`<section class="card">
-        <h2><button type="button" class="comp-name-btn" data-competition-open="${c.id}" aria-label="Open ${escapeHtml(c.name)} leaderboard">${c.scope === 'private' ? '🔒 ' : ''}${escapeHtml(c.name)} <i class="ti ti-chevron-right" style="font-size:16px;vertical-align:-2px;" aria-hidden="true"></i></button></h2>
+        <h2><button type="button" class="comp-name-btn" data-competition-open="${c.id}" aria-label="Open ${escapeHtml(c.name)} leaderboard">${c.scope === 'private' ? '🔒 ' : (c.club_id ? '👥 ' : '')}${escapeHtml(c.name)} <i class="ti ti-chevron-right" style="font-size:16px;vertical-align:-2px;" aria-hidden="true"></i></button></h2>
         <p class="pc-line muted">${escapeHtml(c.dam||'No venue set')}</p>
         ${metaHtml}
         ${standingsHtml}
@@ -22690,6 +22965,16 @@ document.getElementById('admin-catch-delete-btn').addEventListener('click', asyn
   }
 });
 
+// A competition is public, a private friend challenge, or a club
+// competition - not more than one at once, so picking one clears the other
+// rather than letting them silently conflict.
+document.getElementById('competition-private-challenge').addEventListener('change', function(){
+  if(this.checked) document.getElementById('competition-club-select').value = '';
+});
+document.getElementById('competition-club-select').addEventListener('change', function(){
+  if(this.value) document.getElementById('competition-private-challenge').checked = false;
+});
+
 document.getElementById('competition-create-btn').addEventListener('click', async ()=>{
   const nameEl = document.getElementById('competition-name');
   const damEl = document.getElementById('competition-dam');
@@ -22742,6 +23027,7 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
       require_fish_photo: isPro() && document.getElementById('competition-require-fish').checked,
       require_scale_photo: isPro() && document.getElementById('competition-require-scale').checked,
       scope: isPrivateChallenge ? 'private' : 'public',
+      club_id: document.getElementById('competition-club-select').value || null,
       creator_user_id: session.user.id
     };
     if(isPro() && (newComp.require_fish_photo || newComp.require_scale_photo || selectedIds.length > FREE_COMP_ANGLERS)) markProFeatureUsed('competition_pro_tools');
@@ -22762,6 +23048,7 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
     nameEl.value = ''; damEl.value = '';
     startEl.value = ''; endEl.value = '';
     document.getElementById('competition-private-challenge').checked = false;
+    document.getElementById('competition-club-select').value = '';
     competitionSelectedIds = new Set();
     renderCompetitionSelectedPills();
     document.getElementById('competition-angler-search').value = '';
@@ -23706,6 +23993,7 @@ await loadTackleCategoryOptions();
   handleFollowInvite();
   handleSharedSessionInvite();
   handleStartVenueParam();
+  handleClubInvite();
   if(isSignedIn()){ await loadActiveSession(); await renderSessionUi(); }
   maybeShowInstallBanner();
   try{
