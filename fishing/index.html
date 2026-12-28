@@ -8849,6 +8849,17 @@ async function loadVenueBaitInsights(venueId){
   }catch(e){ console.error('loadVenueBaitInsights failed', e); return []; }
 }
 
+// Maybes "Top baits by time of day" - same privacy-safe aggregate as
+// loadVenueBaitInsights, bucketed by time of day as well. Same anglers/
+// casts thresholds per (time, bait) pair before anything shows.
+async function loadVenueBaitInsightsByTime(venueId){
+  if(!venueId) return [];
+  try{
+    const rows = await sbRpc('venue_bait_insights_by_time', {p_venue_id: venueId});
+    return rows || [];
+  }catch(e){ console.error('loadVenueBaitInsightsByTime failed', e); return []; }
+}
+
 // Same privacy-safe aggregate as loadVenueBaitInsights, grouped by species
 // instead of bait - real catches logged at this venue (or its merged
 // duplicates), never anyone's individual data.
@@ -12619,6 +12630,25 @@ function renderVenueInsightsHtml(rows){
   return html;
 }
 
+// Top bait per time-of-day band - picks the best-rate bait within each
+// band the aggregate already qualified (thresholds applied server-side),
+// same "not enough shared data" fallback as the other venue insights.
+function renderVenueBaitTimeHtml(rows){
+  let html = '<div class="profile-catch"><div class="pc-head">Top baits by time of day</div>';
+  if(!rows.length){
+    html += '<div class="pc-line muted">Not enough shared data from other anglers at this venue yet.</div>';
+  }else{
+    html += '<div class="pc-line muted">From other anglers who’ve logged catches here — totals only, never anyone’s individual data.</div>';
+    const bands = ['Morning (06:00–12:00)', 'Afternoon (12:00–18:00)', 'Evening (18:00–24:00)', 'Night (00:00–06:00)'];
+    bands.forEach(band=>{
+      const best = rows.find(r=> r.time_band === band);
+      if(best) html += '<div class="pc-line">' + escapeHtml(band) + ': <b>' + escapeHtml(best.bait_name) + '</b> — ' + best.fish + ' fish from ' + best.casts + ' cast' + (best.casts===1?'':'s') + ' (' + Math.round(Number(best.rate)) + '%)</div>';
+    });
+  }
+  html += '</div>';
+  return html;
+}
+
 // Covers every day of the trip (start through return date), not just the
 // start date - a multi-day trip used to only ever show day 1's weather,
 // leaving the rest of the trip invisible until you checked the general
@@ -13198,10 +13228,11 @@ async function openPlanDetail(planId){
   const venues = await loadMyVenues();
   const venue = venues.find(v=>v.id===plan.venue_id) || null;
 
-  const [recap, venueInsightRows, speciesInsightRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
+  const [recap, venueInsightRows, speciesInsightRows, baitTimeRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
     loadVenueLastTrip(plan.venue_id),
     loadVenueBaitInsights(plan.venue_id),
     loadVenueSpeciesInsights(plan.venue_id),
+    loadVenueBaitInsightsByTime(plan.venue_id),
     loadVenueRecentActivity(plan.venue_id),
     renderPlanForecastHtml(venue, plan),
     loadPlanTicks(plan.id),
@@ -13210,6 +13241,7 @@ async function openPlanDetail(planId){
     tripPlanIsPro(plan.id)
   ]);
   const fishToExpectHtml = await renderFishToExpectHtml(venue, speciesInsightRows);
+  const baitTimeHtml = renderVenueBaitTimeHtml(baitTimeRows);
   const recentActivityHtml = renderVenueRecentActivityHtml(recentActivity);
   const existingTicks = planTicks.ticks;
 
@@ -13255,7 +13287,7 @@ async function openPlanDetail(planId){
         + '<div class="status" id="plan-detail-heading-status" style="margin-bottom:14px;"></div>'
       : '')
     + shareSectionHtml
-    + recentActivityHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
+    + recentActivityHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + baitTimeHtml + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
     // The Tackle box checklist and restock banner are the OWNER's own private
     // gear - a shared mate's own tackle box has nothing to do with this trip,
