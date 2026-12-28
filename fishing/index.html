@@ -1842,6 +1842,7 @@
         <label class="check-row"><input type="checkbox" id="competition-require-scale"> Photo of the scale is compulsory</label>
         <label class="check-row"><input type="checkbox" id="competition-creator-fishing" checked> I'm fishing this one too</label>
         <label class="check-row" id="competition-attach-session-row" style="display:none;"><input type="checkbox" id="competition-attach-session" checked> Count my session that's already running (catches from the competition start time)</label>
+        <label class="check-row"><input type="checkbox" id="competition-private-challenge"> Keep this private — a friend challenge, up to 5 anglers, never shown to anyone else</label>
         <button class="primary-btn" id="competition-create-btn" style="margin-top:10px;">Create competition</button>
         <div class="status" id="competition-create-status"></div>
       </details>
@@ -11236,7 +11237,7 @@ async function renderActiveCompetitionsBar(){
   try{
     const today = new Date().toISOString().slice(0,10);
     // Fetch by date, then narrow by actual time below
-    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
+    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time,scope&start_date=lte.'+today+'&end_date=gte.'+today);
     comps = comps.filter(c=> competitionIsLive(c));
     if(!comps.length){ bar.style.display = 'none'; return; }
 
@@ -11255,7 +11256,12 @@ async function renderActiveCompetitionsBar(){
     });
     const mine = comps.filter(c=>{
       const participants = participantsByComp[c.id] || [];
-      return participants.length === 0 || participants.includes(myId);
+      if(participants.includes(myId)) return true;
+      // A friend challenge never surfaces as "open to join" just because
+      // nobody's joined yet - unlike a public competition, zero
+      // participants doesn't mean "anyone's welcome", it just means new.
+      if(c.scope === 'private') return false;
+      return participants.length === 0;
     });
     if(!mine.length){ bar.style.display = 'none'; return; }
 
@@ -20173,12 +20179,15 @@ async function renderHome(){
   try{
     const myId = getMyFishermanId();
     const today = new Date().toISOString().slice(0,10);
-    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time&start_date=lte.'+today+'&end_date=gte.'+today);
+    let comps = await sbGet('competitions?select=id,name,dam,metric,fish_type_filter,fish_type_filters,start_date,start_time,end_date,end_time,scope&start_date=lte.'+today+'&end_date=gte.'+today);
     comps = comps.filter(c=> competitionIsLive(c));
     const mine = [];
     for(const c of comps){
       const participants = await loadCompetitionParticipants(c.id);
-      if(participants.length === 0 || participants.includes(myId)) mine.push(c);
+      if(participants.includes(myId)) mine.push(c);
+      // Same as the mobile Home banner - a private challenge never counts
+      // as "open to join" just because it's still empty.
+      else if(c.scope !== 'private' && participants.length === 0) mine.push(c);
     }
     compWrap.innerHTML = mine.map(c=>{
       const metricLabel = c.metric==='catch_count' ? 'most catches'
@@ -21656,6 +21665,7 @@ function renderCompetitionEditForm(comp, containerEl){
       <label>Zone radius (metres)</label>
       <input type="number" min="50" max="20000" step="50" class="comp-edit-zone-radius" value="${comp.zone_radius_m || 1500}">
     </div>
+    ${comp.scope === 'private' ? '' : `
     <p class="sub-heading">Sponsor</p>
     <p class="pc-line muted">A small logo and link on the public spectator standings page - and the report a sponsor actually asks for: how many people saw it.</p>
     <div class="field">
@@ -21671,6 +21681,7 @@ function renderCompetitionEditForm(comp, containerEl){
       <input type="text" maxlength="300" class="comp-edit-sponsor-link" value="${escapeHtml(comp.sponsor_link_url||'')}" placeholder="https://..." autocomplete="pk-field-33" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
     </div>
     <p class="pc-line muted" id="comp-edit-sponsor-report">Sponsor report: loading...</p>
+    `}
     <button class="primary-btn comp-edit-save">Save changes</button>
     <div class="status comp-edit-status"></div>
   `;
@@ -21737,31 +21748,36 @@ function renderCompetitionEditForm(comp, containerEl){
   }
   const existingRemoveBtn = containerEl.querySelector('.comp-edit-sponsor-logo-remove');
   if(existingRemoveBtn) wireSponsorRemoveButton(existingRemoveBtn);
-  const sponsorLogoInput = containerEl.querySelector('.comp-edit-sponsor-logo-input');
-  sponsorLogoBtn.addEventListener('click', ()=> sponsorLogoInput.click());
-  sponsorLogoInput.addEventListener('change', async ()=>{
-    const file = sponsorLogoInput.files[0];
-    if(!file) return;
-    const st = containerEl.querySelector('.comp-edit-sponsor-logo-status');
-    st.textContent = 'Uploading...';
-    try{
-      compEditSponsorLogoUrl = await uploadPhoto(file, {maxDim: 400, quality: 0.9});
-      if(sponsorPreview) sponsorPreview.innerHTML = `<img src="${escapeHtml(compEditSponsorLogoUrl)}" alt="Sponsor logo" style="max-height:50px;border-radius:6px;">`;
-      sponsorLogoBtn.textContent = 'Change logo';
-      if(!containerEl.querySelector('.comp-edit-sponsor-logo-remove')){
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'mini-btn comp-edit-sponsor-logo-remove';
-        removeBtn.textContent = 'Remove logo';
-        sponsorLogoBtn.insertAdjacentElement('afterend', removeBtn);
-        wireSponsorRemoveButton(removeBtn);
+  // sponsorLogoBtn is null for a private friend challenge (no Sponsor
+  // section rendered for it at all - see the template above), so none of
+  // this wiring applies there.
+  if(sponsorLogoBtn){
+    const sponsorLogoInput = containerEl.querySelector('.comp-edit-sponsor-logo-input');
+    sponsorLogoBtn.addEventListener('click', ()=> sponsorLogoInput.click());
+    sponsorLogoInput.addEventListener('change', async ()=>{
+      const file = sponsorLogoInput.files[0];
+      if(!file) return;
+      const st = containerEl.querySelector('.comp-edit-sponsor-logo-status');
+      st.textContent = 'Uploading...';
+      try{
+        compEditSponsorLogoUrl = await uploadPhoto(file, {maxDim: 400, quality: 0.9});
+        if(sponsorPreview) sponsorPreview.innerHTML = `<img src="${escapeHtml(compEditSponsorLogoUrl)}" alt="Sponsor logo" style="max-height:50px;border-radius:6px;">`;
+        sponsorLogoBtn.textContent = 'Change logo';
+        if(!containerEl.querySelector('.comp-edit-sponsor-logo-remove')){
+          const removeBtn = document.createElement('button');
+          removeBtn.type = 'button';
+          removeBtn.className = 'mini-btn comp-edit-sponsor-logo-remove';
+          removeBtn.textContent = 'Remove logo';
+          sponsorLogoBtn.insertAdjacentElement('afterend', removeBtn);
+          wireSponsorRemoveButton(removeBtn);
+        }
+        st.textContent = 'Uploaded - tap Save changes to keep it.';
+      }catch(e){
+        console.error(e);
+        st.textContent = 'Could not upload: ' + (e.message || 'try again');
       }
-      st.textContent = 'Uploaded - tap Save changes to keep it.';
-    }catch(e){
-      console.error(e);
-      st.textContent = 'Could not upload: ' + (e.message || 'try again');
-    }
-  });
+    });
+  }
   containerEl.querySelectorAll('.comp-edit-metric-toggle button').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       containerEl.querySelector('.comp-edit-metric').value = btn.dataset.metric;
@@ -21795,7 +21811,7 @@ function renderCompetitionEditForm(comp, containerEl){
         require_fish_photo: containerEl.querySelector('.comp-edit-require-fish').checked,
         require_scale_photo: containerEl.querySelector('.comp-edit-require-scale').checked,
         sponsor_logo_url: compEditSponsorLogoUrl,
-        sponsor_link_url: containerEl.querySelector('.comp-edit-sponsor-link').value.trim() || null,
+        sponsor_link_url: (containerEl.querySelector('.comp-edit-sponsor-link')?.value || '').trim() || null,
         latitude: compEditZoneLat,
         longitude: compEditZoneLng,
         zone_radius_m: parseInt(containerEl.querySelector('.comp-edit-zone-radius').value, 10) || 1500
@@ -21841,6 +21857,12 @@ async function renderCompetitions(){
     const canManage = isSuperUser();
     const myCompId = getMyFishermanId();
     const amParticipating = myCompId && participantIds.includes(myCompId);
+    // A friend challenge (scope: 'private') never appears in this browseable
+    // list to anyone outside it - that's the whole point of it being
+    // private. It's still reachable by anyone holding the actual invite/
+    // spectator link, same as any competition - this only hides it from
+    // casual discovery, not from the people it was actually shared with.
+    if(c.scope === 'private' && !canDelete && !amParticipating) continue;
 
     // Live standings from real catches, if the competition has a date range
     let standingsHtml = '';
@@ -21878,7 +21900,7 @@ async function renderCompetitions(){
     }
 
     parts.push(`<section class="card">
-        <h2><button type="button" class="comp-name-btn" data-competition-open="${c.id}" aria-label="Open ${escapeHtml(c.name)} leaderboard">${escapeHtml(c.name)} <i class="ti ti-chevron-right" style="font-size:16px;vertical-align:-2px;" aria-hidden="true"></i></button></h2>
+        <h2><button type="button" class="comp-name-btn" data-competition-open="${c.id}" aria-label="Open ${escapeHtml(c.name)} leaderboard">${c.scope === 'private' ? '🔒 ' : ''}${escapeHtml(c.name)} <i class="ti ti-chevron-right" style="font-size:16px;vertical-align:-2px;" aria-hidden="true"></i></button></h2>
         <p class="pc-line muted">${escapeHtml(c.dam||'No venue set')}</p>
         ${metaHtml}
         ${standingsHtml}
@@ -22682,10 +22704,19 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
   if(!name){ st.textContent = 'Enter a name.'; return; }
   if(!startEl.value || !endEl.value){ st.textContent = 'Pick a start and end date.'; return; }
   const selectedIds = [...competitionSelectedIds];
+  const isPrivateChallenge = document.getElementById('competition-private-challenge').checked;
+  const meIdForCap = getMyFishermanId();
+  const fishingForCap = document.getElementById('competition-creator-fishing').checked && meIdForCap && !selectedIds.includes(meIdForCap);
+  // Capped regardless of Pro - a friend challenge is "a few mates", not a
+  // bigger free/Pro tier distinction. Past 5, use a full competition instead.
+  if(isPrivateChallenge && selectedIds.length + (fishingForCap ? 1 : 0) > 5){
+    st.textContent = 'A friend challenge holds up to 5 anglers. Create a full (public) competition instead for more.';
+    return;
+  }
   if(!isPro()){
     const meId = getMyFishermanId();
     const fishing = document.getElementById('competition-creator-fishing').checked && meId && !selectedIds.includes(meId);
-    if(selectedIds.length + (fishing ? 1 : 0) > FREE_COMP_ANGLERS){
+    if(!isPrivateChallenge && selectedIds.length + (fishing ? 1 : 0) > FREE_COMP_ANGLERS){
       openUpgrade('Free competitions hold up to ' + FREE_COMP_ANGLERS + ' anglers. Pro allows bigger competitions.');
       return;
     }
@@ -22710,6 +22741,7 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
       fish_type_filters: selectedSpecies.length ? selectedSpecies.join(',') : null,
       require_fish_photo: isPro() && document.getElementById('competition-require-fish').checked,
       require_scale_photo: isPro() && document.getElementById('competition-require-scale').checked,
+      scope: isPrivateChallenge ? 'private' : 'public',
       creator_user_id: session.user.id
     };
     if(isPro() && (newComp.require_fish_photo || newComp.require_scale_photo || selectedIds.length > FREE_COMP_ANGLERS)) markProFeatureUsed('competition_pro_tools');
@@ -22729,6 +22761,7 @@ document.getElementById('competition-create-btn').addEventListener('click', asyn
     }
     nameEl.value = ''; damEl.value = '';
     startEl.value = ''; endEl.value = '';
+    document.getElementById('competition-private-challenge').checked = false;
     competitionSelectedIds = new Set();
     renderCompetitionSelectedPills();
     document.getElementById('competition-angler-search').value = '';
