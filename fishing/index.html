@@ -1247,6 +1247,11 @@
           <div id="plan-list"><div class="empty">No trips planned yet — add one above.</div></div>
         </section>
 
+        <section class="card" id="plan-pending-card" style="display:none;">
+          <h2>Trip invites</h2>
+          <div id="plan-pending-list"></div>
+        </section>
+
         <section class="card" id="plan-shared-card" style="display:none;">
           <h2>Shared with you</h2>
           <div id="plan-shared-list"></div>
@@ -8115,9 +8120,10 @@ async function goToNotificationTarget(n){
     // switchToTab only finds a bottom-nav button, and Plan (like Tackle and
     // Competitions above) lives under More with no such button - goToTab
     // drives the panel directly instead, the same way the Home restock
-    // banner reaches the Tackle Box tab.
+    // banner reaches the Tackle Box tab. Land on the tab itself rather than
+    // opening the plan directly - a share invite starts pending, and the
+    // full plan isn't readable until it's approved there.
     goToTab('plan');
-    openPlanDetail(n.target_id);
   }else if(n.target_type === 'fish_of_the_week'){
     openFishOfWeekConsent(n.target_id);
   }
@@ -12921,7 +12927,7 @@ async function loadTripPlans(){
 // same reasoning as competition_is_pro): items can also be assigned to a
 // specific person, so the group can divide up who's bringing what.
 async function loadTripPlanShares(planId){
-  try{ return await sbGet('trip_plan_shares?select=shared_with_user_id&trip_plan_id=eq.'+planId); }
+  try{ return await sbGet('trip_plan_shares?select=shared_with_user_id,status&trip_plan_id=eq.'+planId); }
   catch(e){ console.error('loadTripPlanShares failed', e); return []; }
 }
 async function shareTripPlanWith(planId, userId){
@@ -12939,27 +12945,37 @@ async function tripPlanIsPro(planId){
   try{ return await sbRpc('trip_plan_is_pro', {p_trip_plan_id: planId}); }
   catch(e){ console.error('trip_plan_is_pro failed', e); return false; }
 }
-// Plans someone else shared with me - readable now that trip_plans has a
-// shared-viewer select policy alongside the owner-only one.
+// Plans someone else shared with me. A friend only gets read access to the
+// trip_plans row itself (RLS) once their share row's status is 'approved' -
+// until then all we can tell from here is who invited them, not any trip
+// detail, which is the point: nothing in the trip is visible pre-approval.
 async function loadPlansSharedWithMe(){
-  if(!isSignedIn()) return [];
+  if(!isSignedIn()) return {approved: [], pending: []};
   try{
-    const shareRows = await sbGet('trip_plan_shares?select=trip_plan_id&shared_with_user_id=eq.'+session.user.id);
-    if(!shareRows.length) return [];
-    const ids = shareRows.map(r=> r.trip_plan_id);
-    const plans = await sbGet('trip_plans?select=*&id=in.('+ids.join(',')+')&order=trip_date.asc');
-    return plans.map(p=>{
-      const owner = people.find(x=> x.user_id === p.owner_user_id);
-      return Object.assign({}, p, {ownerName: owner ? owner.name : 'A mate'});
-    });
-  }catch(e){ console.error('loadPlansSharedWithMe failed', e); return []; }
+    const shareRows = await sbGet('trip_plan_shares?select=trip_plan_id,owner_user_id,status&shared_with_user_id=eq.'+session.user.id);
+    const approvedIds = shareRows.filter(r=> r.status === 'approved').map(r=> r.trip_plan_id);
+    const pendingRows = shareRows.filter(r=> r.status === 'pending');
+    const plans = approvedIds.length ? await sbGet('trip_plans?select=*&id=in.('+approvedIds.join(',')+')&order=trip_date.asc') : [];
+    const ownerName = userId => { const o = people.find(x=> x.user_id === userId); return o ? o.name : 'A mate'; };
+    const approved = plans.map(p=> Object.assign({}, p, {ownerName: ownerName(p.owner_user_id)}));
+    const pending = pendingRows.map(r=> ({tripPlanId: r.trip_plan_id, ownerName: ownerName(r.owner_user_id)}));
+    return {approved, pending};
+  }catch(e){ console.error('loadPlansSharedWithMe failed', e); return {approved: [], pending: []}; }
+}
+async function approveTripPlanShare(planId){
+  await sbPatch('trip_plan_shares', 'trip_plan_id=eq.'+planId+'&shared_with_user_id=eq.'+session.user.id, {status: 'approved'});
+}
+async function declineTripPlanShare(planId){
+  await sbDelete('trip_plan_shares', 'trip_plan_id=eq.'+planId+'&shared_with_user_id=eq.'+session.user.id);
 }
 function renderPlanSharePickerHtml(shares){
   const friends = getMutualFriends();
   if(!friends.length) return '<div class="empty">No mutual friends yet — you both need to follow each other.</div>';
   return friends.map(p=>
     '<label class="check-row"><input type="checkbox" class="plan-share-check" data-user="' + escapeHtml(p.user_id) + '"'
-      + (shares.has(p.user_id) ? ' checked' : '') + '> ' + escapeHtml(p.name) + '</label>'
+      + (shares.has(p.user_id) ? ' checked' : '') + '> ' + escapeHtml(p.name)
+      + (shares.get(p.user_id) === 'pending' ? ' <span class="muted">(invited, not yet approved)</span>' : '')
+      + '</label>'
   ).join('');
 }
 
@@ -13659,12 +13675,14 @@ async function openPlanDetail(planId){
   const ticks = existingTicks.size ? existingTicks : new Map([...defaultPackingTicks(recap)].map(id=>[id, true]));
 
   // Who the checklist can be assigned to (Pro only, based on the owner's
-  // plan) - the owner plus everyone the plan is shared with.
+  // plan) - the owner plus everyone who's actually approved the plan.
+  // Someone still pending can't read the plan yet, so they can't be handed
+  // an item on it either.
   let assignable = [];
   if(ownerIsPro){
     const owner = people.find(p=> p.user_id === plan.owner_user_id);
     if(owner) assignable.push({user_id: plan.owner_user_id, name: owner.name});
-    shareRows.forEach(r=>{
+    shareRows.filter(r=> r.status === 'approved').forEach(r=>{
       const p = people.find(x=> x.user_id === r.shared_with_user_id);
       if(p) assignable.push({user_id: r.shared_with_user_id, name: p.name});
     });
@@ -13679,7 +13697,7 @@ async function openPlanDetail(planId){
     + '<p class="sub-heading">Share this plan</p>'
     + (ownerIsPro
       ? '<p class="pc-line muted">Mates you share with can see this plan, tick the checklist together, and you can assign items to specific people.</p>'
-        + '<div id="plan-share-picker">' + renderPlanSharePickerHtml(new Set(shareRows.map(r=> r.shared_with_user_id))) + '</div>'
+        + '<div id="plan-share-picker">' + renderPlanSharePickerHtml(new Map(shareRows.map(r=> [r.shared_with_user_id, r.status]))) + '</div>'
       : '<p class="pc-line muted">🔒 Pro: share this plan with mates so they can see it and tick the checklist together.</p>'
         + '<button type="button" class="mini-btn" id="plan-share-upgrade-btn">Upgrade to Pro</button>')
     + '</section>';
@@ -13818,6 +13836,8 @@ function renderPlanListHtml(plans, emptyText){
 
 async function renderPlanTab(){
   const list = document.getElementById('plan-list');
+  const pendingCard = document.getElementById('plan-pending-card');
+  const pendingList = document.getElementById('plan-pending-list');
   const sharedCard = document.getElementById('plan-shared-card');
   const sharedList = document.getElementById('plan-shared-list');
   const pastCard = document.getElementById('plan-past-card');
@@ -13830,9 +13850,21 @@ async function renderPlanTab(){
   const upcoming = plans.filter(p=> (p.return_date || p.trip_date) >= today);
   const past = plans.filter(p=> (p.return_date || p.trip_date) < today);
   list.innerHTML = renderPlanListHtml(upcoming);
-  if(sharedPlans.length){
+  if(sharedPlans.pending.length){
+    pendingCard.style.display = 'block';
+    pendingList.innerHTML = sharedPlans.pending.map(p=> `<div class="profile-catch" style="text-align:left;">
+      <div class="pc-line">${escapeHtml(p.ownerName)} invited you to a trip plan</div>
+      <div style="display:flex;gap:8px;margin-top:6px;">
+        <button type="button" class="mini-btn" data-approve-trip-share="${p.tripPlanId}">Approve</button>
+        <button type="button" class="mini-btn danger" data-decline-trip-share="${p.tripPlanId}">Decline</button>
+      </div>
+    </div>`).join('');
+  }else{
+    pendingCard.style.display = 'none';
+  }
+  if(sharedPlans.approved.length){
     sharedCard.style.display = 'block';
-    sharedList.innerHTML = renderPlanListHtml(sharedPlans, 'Nothing shared with you yet.');
+    sharedList.innerHTML = renderPlanListHtml(sharedPlans.approved, 'Nothing shared with you yet.');
   }else{
     sharedCard.style.display = 'none';
   }
@@ -13844,6 +13876,20 @@ async function renderPlanTab(){
   }
   document.querySelectorAll('.plan-list-row').forEach(row=>{
     row.addEventListener('click', ()=> openPlanDetail(row.dataset.planId));
+  });
+  pendingList.querySelectorAll('[data-approve-trip-share]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true;
+      try{ await approveTripPlanShare(btn.dataset.approveTripShare); renderPlanTab(); }
+      catch(e){ console.error(e); btn.disabled = false; }
+    });
+  });
+  pendingList.querySelectorAll('[data-decline-trip-share]').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true;
+      try{ await declineTripPlanShare(btn.dataset.declineTripShare); renderPlanTab(); }
+      catch(e){ console.error(e); btn.disabled = false; }
+    });
   });
 }
 
