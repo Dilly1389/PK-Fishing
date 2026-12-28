@@ -12962,6 +12962,15 @@ async function loadPlansSharedWithMe(){
     return {approved, pending};
   }catch(e){ console.error('loadPlansSharedWithMe failed', e); return {approved: [], pending: []}; }
 }
+async function loadTripPlanPackedCounts(planIds){
+  if(!planIds.length) return new Map();
+  try{
+    const rows = await sbGet('trip_plan_items?select=trip_plan_id&trip_plan_id=in.('+planIds.join(',')+')&ticked=eq.true');
+    const counts = new Map();
+    rows.forEach(r=> counts.set(r.trip_plan_id, (counts.get(r.trip_plan_id) || 0) + 1));
+    return counts;
+  }catch(e){ console.error('loadTripPlanPackedCounts failed', e); return new Map(); }
+}
 async function approveTripPlanShare(planId){
   await sbPatch('trip_plan_shares', 'trip_plan_id=eq.'+planId+'&shared_with_user_id=eq.'+session.user.id, {status: 'approved'});
 }
@@ -13824,12 +13833,19 @@ async function deleteTripPlanPrompt(){
   }
 }
 
-function renderPlanListHtml(plans, emptyText){
+function renderPlanListHtml(plans, emptyText, packCounts, totalItems){
   if(!plans.length) return '<div class="empty">' + escapeHtml(emptyText || 'No trips planned yet — add one above.') + '</div>';
   return '<ul class="people-list">' + plans.map(p=>{
     const when = planDateRangeLabel(p);
+    // Packing progress - same tackle checklist the plan detail view uses,
+    // just rolled up to a single "X of Y packed" line per row. Skipped
+    // entirely when there's no tackle list to pack from at all.
+    const packedCount = (packCounts && packCounts.get(p.id)) || 0;
+    const packingHtml = (totalItems > 0 && !p.session_id)
+      ? ' · ' + packedCount + ' of ' + totalItems + ' packed'
+      : '';
     return '<li class="plan-list-row" data-plan-id="' + escapeHtml(p.id) + '" style="cursor:pointer;">'
-      + '<div class="who"><b>' + escapeHtml(p.venue_name) + '</b><div class="pc-line muted">' + escapeHtml(when) + (p.session_id ? ' · fished' : '') + (p.ownerName ? ' · shared by ' + escapeHtml(p.ownerName) : '') + '</div></div>'
+      + '<div class="who"><b>' + escapeHtml(p.venue_name) + '</b><div class="pc-line muted">' + escapeHtml(when) + (p.session_id ? ' · fished' : '') + (p.ownerName ? ' · shared by ' + escapeHtml(p.ownerName) : '') + escapeHtml(packingHtml) + '</div></div>'
       + '</li>';
   }).join('') + '</ul>';
 }
@@ -13849,7 +13865,20 @@ async function renderPlanTab(){
   // started yesterday but returns tomorrow shouldn't drop into Past early.
   const upcoming = plans.filter(p=> (p.return_date || p.trip_date) >= today);
   const past = plans.filter(p=> (p.return_date || p.trip_date) < today);
-  list.innerHTML = renderPlanListHtml(upcoming);
+
+  // Packing progress uses the same checklist the plan detail view builds -
+  // my own active tackle, plus anything shared with me I've marked in use -
+  // rolled up to a count per plan rather than the full item list.
+  if(isSignedIn()){
+    tackleItemsCache = await loadTackleItems();
+    const shared = await loadSharedWithMeTackleItemIds();
+    tackleInUseIds = new Set([...shared].filter(([, v])=> v === true).map(([k])=> k));
+  }
+  const totalItems = activeTackleItems().length;
+  const allPlanIds = [...upcoming, ...past, ...sharedPlans.approved].map(p=> p.id);
+  const packCounts = await loadTripPlanPackedCounts(allPlanIds);
+
+  list.innerHTML = renderPlanListHtml(upcoming, null, packCounts, totalItems);
   if(sharedPlans.pending.length){
     pendingCard.style.display = 'block';
     pendingList.innerHTML = sharedPlans.pending.map(p=> `<div class="profile-catch" style="text-align:left;">
@@ -13864,13 +13893,13 @@ async function renderPlanTab(){
   }
   if(sharedPlans.approved.length){
     sharedCard.style.display = 'block';
-    sharedList.innerHTML = renderPlanListHtml(sharedPlans.approved, 'Nothing shared with you yet.');
+    sharedList.innerHTML = renderPlanListHtml(sharedPlans.approved, 'Nothing shared with you yet.', packCounts, totalItems);
   }else{
     sharedCard.style.display = 'none';
   }
   if(past.length){
     pastCard.style.display = 'block';
-    pastList.innerHTML = renderPlanListHtml(past.slice().reverse());
+    pastList.innerHTML = renderPlanListHtml(past.slice().reverse(), null, packCounts, totalItems);
   }else{
     pastCard.style.display = 'none';
   }
