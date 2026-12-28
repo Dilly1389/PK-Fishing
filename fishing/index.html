@@ -6562,11 +6562,13 @@ async function openClubDetail(clubId){
     const club = rows[0];
     if(!club){ body.innerHTML = '<div class="empty">Club not found.</div>'; return; }
     const isOwner = isSignedIn() && session.user.id === club.owner_user_id;
-    const [memberRows, pendingRows, clubComps] = await Promise.all([
+    const [memberRows, pendingRows, clubComps, insightRows] = await Promise.all([
       loadClubMembers(clubId),
       isOwner ? loadClubPendingRequests(clubId) : Promise.resolve([]),
-      sbGet('competitions?select=*&club_id=eq.'+clubId+'&order=start_date.desc')
+      sbGet('competitions?select=*&club_id=eq.'+clubId+'&order=start_date.desc'),
+      sbRpc('club_insights', {p_club_id: clubId}).catch(()=>[])
     ]);
+    const insights = insightRows && insightRows[0];
     const nameOf = id => { const p = people.find(x=>x.id===id); return p ? p.name : 'Unknown'; };
     const joinLink = window.location.origin + window.location.pathname + '?joinclub=' + clubId;
 
@@ -6586,6 +6588,13 @@ async function openClubDetail(clubId){
         </div></div>`).join('');
     }
 
+    if(insights && insights.total_catches > 0){
+      html += '<p class="sub-heading" style="margin-top:14px;">Club stats</p>';
+      html += '<p class="pc-line">' + insights.total_catches + ' catches logged by ' + insights.member_count + ' member' + (insights.member_count===1?'':'s') + '</p>';
+      if(insights.biggest_weight != null) html += '<p class="pc-line muted">Biggest: ' + formatWeight(insights.biggest_weight) + (insights.biggest_species ? ' ' + escapeHtml(insights.biggest_species) : '') + (insights.biggest_angler_name ? ' — ' + escapeHtml(insights.biggest_angler_name) : '') + '</p>';
+      if(insights.top_species) html += '<p class="pc-line muted">Top species: ' + escapeHtml(insights.top_species) + ' (' + insights.top_species_count + ')</p>';
+      if(insights.most_active_angler_name) html += '<p class="pc-line muted">Most active: ' + escapeHtml(insights.most_active_angler_name) + ' (' + insights.most_active_angler_count + ')</p>';
+    }
     html += '<p class="sub-heading" style="margin-top:14px;">Club competitions</p>';
     html += clubComps.length
       ? clubComps.map(c=> `<button type="button" class="mini-btn" data-open-club-comp="${c.id}" style="display:block;width:100%;text-align:left;margin-bottom:6px;">${escapeHtml(c.name)}${c.start_date ? ' · ' + escapeHtml(c.start_date) : ''}</button>`).join('')
