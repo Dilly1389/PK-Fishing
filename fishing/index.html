@@ -3450,13 +3450,32 @@ function formatWeight(kg){
   return `${(Math.round(kg*100)/100)}kg`;
 }
 
-const ALL_BAIT_TYPES = [
-  'Artificial / Lures','Big hard floats','Big soft floats','Bloodworm','Boilies','Bread, dough & meat',
-  'Chokka / Squid','Crankbait','Fish & Cut bait','Fly','Groundbait','Jig','Live bait',
-  'Mielies','Mussel','Oozer','Other','Particles/Seeds','Paste','Pellets','Pop-ups',
-  'Prawn','Redbait','Sardine / Pilchard','Small hard floats',
-  'Small soft floats','Soft plastics','Spinnerbait','Tiger nuts','Topwater lure','Wafters'
+// Split the same way species already are (see getSpeciesListFor) - a
+// freshwater list, a saltwater list, and a small shared set for things
+// that are genuinely used on both (a cut-bait chunk or a live bait works
+// equally in a dam or off the rocks). "Other" is appended separately,
+// always last, by getBaitTypesFor below rather than living in any of
+// these three arrays.
+const FRESHWATER_BAIT_TYPES = [
+  'Big hard floats','Big soft floats','Boilies','Bread, dough & meat',
+  'Crankbait','Groundbait','Jig','Mielies','Oozer','Particles/Seeds','Paste',
+  'Pellets','Pop-ups','Small hard floats','Small soft floats','Soft plastics',
+  'Spinnerbait','Tiger nuts','Topwater lure','Wafters'
 ];
+const SALTWATER_BAIT_TYPES = [
+  'Bloodworm','Chokka / Squid','Mussel','Prawn','Redbait','Sardine / Pilchard'
+];
+const SHARED_BAIT_TYPES = ['Artificial / Lures','Fish & Cut bait','Fly','Live bait'];
+function getBaitTypesFor(water){
+  const specific = water === 'salt' ? SALTWATER_BAIT_TYPES
+    : water === 'fresh' ? FRESHWATER_BAIT_TYPES
+    : FRESHWATER_BAIT_TYPES.concat(SALTWATER_BAIT_TYPES);
+  return SHARED_BAIT_TYPES.concat(specific).sort((a,b)=>a.localeCompare(b)).concat(['Other']);
+}
+// Kept as the "both, unfiltered" list for anywhere a water-type context
+// isn't available (e.g. building a Tackle Box combination ahead of any
+// specific trip) - equivalent to getBaitTypesFor with no water given.
+const ALL_BAIT_TYPES = getBaitTypesFor(null);
 
 // ---------- Badges ----------
 // Each badge is a key, some display info, and a test against an angler's
@@ -4334,7 +4353,7 @@ function multiPickerFieldHtml(rod, key, label){
     <select class="multi-picker-type" data-rod="${rod}" data-key="${key}" style="margin-bottom:6px;">
       <option value="">${isFeedKey ? 'Baits and dips' : 'All bait types'}</option>
       ${isFeedKey ? '<option value="Dips">Dips</option>' : ''}
-      ${ALL_BAIT_TYPES.map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}
+      ${getBaitTypesFor(currentWaterType).map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}
     </select>`;
   return `<div class="field">
     <label>${escapeHtml(label)}</label>
