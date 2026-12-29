@@ -13959,9 +13959,19 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
           + (r.custom ? '<button type="button" class="mini-btn danger plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="padding:1px 6px;font-size:11px;">Remove</button>' : '')
         + '</label>'
       ).join('');
-      addBtn = isPro()
-        ? '<button type="button" class="mini-btn plan-kit-add" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Add item</button>'
-        : '<button type="button" class="mini-btn plan-kit-upgrade" style="margin-top:4px;">+ Add item (Pro)</button>';
+      // Adding a brand-new item always needs the owner's say-so, Pro mate or
+      // not - only the owner gets a direct Add; a Pro mate can still freely
+      // toggle needed/qty on items that already exist, just not invent new
+      // ones without approval.
+      if(isOwner){
+        addBtn = isPro()
+          ? '<button type="button" class="mini-btn plan-kit-add" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Add item</button>'
+          : '<button type="button" class="mini-btn plan-kit-upgrade" style="margin-top:4px;">+ Add item (Pro)</button>';
+      }else{
+        addBtn = ownerIsPro
+          ? '<button type="button" class="mini-btn plan-kit-suggest" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Suggest an item</button>'
+          : '';
+      }
     }else{
       // The real packing list - only items this trip actually needs, each a
       // genuine tick-when-packed box plus how many of it were packed.
