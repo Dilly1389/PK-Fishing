@@ -13699,16 +13699,33 @@ async function loadKitRows(planId){
   }catch(e){ console.error('loadKitRows failed', e); return []; }
 }
 
+// ticked now means "packed", not "included" - every write here has to carry
+// the existing needed flag forward (defaulting true for an untouched item),
+// same reasoning as setKitItemAssignment/setKitItemPackedQuantity below, or
+// ticking packed on an untouched item would silently read as "not needed".
 async function setKitTick(planId, itemKey, category, ticked, label){
   try{
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, label: label || null}, 'trip_plan_id,item_key');
+    const existing = await sbGet('trip_plan_kit_items?select=needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
+    const needed = existing[0] ? existing[0].needed !== false : true;
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, label: label || null}, 'trip_plan_id,item_key');
   }catch(e){ console.error('setKitTick failed', e); }
+}
+
+// A brand-new item (added by the owner, or suggested by a mate) is needed
+// but not yet packed - never pre-ticked, unlike the old setKitTick(...,true)
+// this replaced, which used to double as "included by default".
+async function addKitItem(planId, category, label){
+  const itemKey = category + ':custom:' + uid();
+  try{
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, needed: true, ticked: false, label}, 'trip_plan_id,item_key');
+  }catch(e){ console.error('addKitItem failed', e); }
+  return itemKey;
 }
 
 async function suggestKitItem(planId, category, label, suggestedBy){
   try{
     const itemKey = category + ':custom:' + uid();
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked: true, label, item_status: 'suggested', suggested_by: suggestedBy}, 'trip_plan_id,item_key');
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, needed: true, ticked: false, label, item_status: 'suggested', suggested_by: suggestedBy}, 'trip_plan_id,item_key');
   }catch(e){ console.error('suggestKitItem failed', e); }
 }
 async function approveKitSuggestion(planId, itemKey){
@@ -13718,25 +13735,49 @@ async function approveKitSuggestion(planId, itemKey){
 
 async function setKitItemAssignment(planId, itemKey, category, userId){
   try{
-    // A kit item with no row yet reads as ticked by default (see
-    // renderKitSectionsHtml) - creating its first row here has to carry that
-    // forward explicitly, or assigning an untouched item would silently
-    // un-tick it (the row's own ticked column defaults to false on insert).
-    const existing = await sbGet('trip_plan_kit_items?select=ticked&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
-    const ticked = existing[0] ? existing[0].ticked : true;
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, assigned_user_id: userId || null}, 'trip_plan_id,item_key');
+    const existing = await sbGet('trip_plan_kit_items?select=ticked,needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
+    const ticked = existing[0] ? !!existing[0].ticked : false;
+    const needed = existing[0] ? existing[0].needed !== false : true;
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, assigned_user_id: userId || null}, 'trip_plan_id,item_key');
   }catch(e){ console.error('setKitItemAssignment failed', e); }
 }
 
-async function setKitItemQuantity(planId, itemKey, category, quantity){
+// How many were actually packed - set by whoever ticks the item, separate
+// from the planned "qty needed" the owner sets in Edit checklist.
+async function setKitItemPackedQuantity(planId, itemKey, category, quantityPacked){
   try{
-    // Same "carry the existing ticked state forward" reasoning as
-    // setKitItemAssignment above - entering a quantity on an untouched
-    // built-in item shouldn't silently un-tick it.
-    const existing = await sbGet('trip_plan_kit_items?select=ticked&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
-    const ticked = existing[0] ? existing[0].ticked : true;
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, quantity: quantity || null}, 'trip_plan_id,item_key');
-  }catch(e){ console.error('setKitItemQuantity failed', e); }
+    const existing = await sbGet('trip_plan_kit_items?select=ticked,needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
+    const ticked = existing[0] ? !!existing[0].ticked : false;
+    const needed = existing[0] ? existing[0].needed !== false : true;
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, quantity_packed: quantityPacked || null}, 'trip_plan_id,item_key');
+  }catch(e){ console.error('setKitItemPackedQuantity failed', e); }
+}
+
+// Edit checklist is a batch: every needed-checkbox/qty-needed pair on screen
+// is written in one go when Save changes is pressed, rather than firing a
+// request per keystroke the way the live packing list does - the owner is
+// shaping the whole list here, not ticking things off one at a time.
+async function saveKitEditChanges(planId){
+  const body = document.getElementById('plan-kit-body');
+  const byKey = new Map((planDetailCurrent.kitRows || []).map(r=>[r.item_key, r]));
+  const writes = [];
+  body.querySelectorAll('.plan-kit-edit-needed').forEach(cb=>{
+    const key = cb.dataset.itemKey;
+    const qtyInput = body.querySelector('.plan-kit-edit-qty[data-item-key="' + CSS.escape(key) + '"]');
+    const existing = byKey.get(key);
+    writes.push({
+      trip_plan_id: planId, item_key: key, category: cb.dataset.category,
+      needed: cb.checked,
+      quantity: (qtyInput ? qtyInput.value.trim() : '') || null,
+      ticked: existing ? !!existing.ticked : false,
+      assigned_user_id: existing ? (existing.assigned_user_id || null) : null,
+      label: existing ? (existing.label || null) : (cb.dataset.label || null)
+    });
+  });
+  for(const w of writes){
+    try{ await sbUpsert('trip_plan_kit_items', w, 'trip_plan_id,item_key'); }
+    catch(e){ console.error('saveKitEditChanges failed', w.item_key, e); }
+  }
 }
 
 async function deleteKitItem(planId, itemKey){
@@ -13852,11 +13893,25 @@ function renderKitSuggestionsHtml(kitRows, isOwner){
     + '<div class="ins-group-body">' + rows + '</div></details>';
 }
 
+// Two different views over the same rows: "edit" (owner only) decides what's
+// needed for this trip and how much, saved in one batch via Save changes;
+// the normal view is a real tick-off-as-you-pack list - a packed tick and a
+// qty-packed figure, saved live same as before. Splitting these apart fixes
+// the old single "ticked" checkbox trying to mean both "needed" and
+// "packed" at once (which also meant every untouched built-in item showed
+// as already packed before anyone had packed anything).
 function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
   const byKey = new Map(kitRows.map(r=>[r.item_key, r]));
   const manager = renderKitCategoryManagerHtml(isOwner);
   const suggestions = renderKitSuggestionsHtml(kitRows, isOwner);
-  return manager + suggestions + effectiveKitCategories().filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
+  const editToggle = !isOwner ? '' : (kitEditMode
+    ? '<div class="pc-line" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'
+        + '<button type="button" class="mini-btn plan-kit-edit-save">💾 Save changes</button>'
+        + '<button type="button" class="mini-btn plan-kit-edit-cancel">Cancel</button>'
+        + '<span class="muted">Choose what’s needed for this trip and how much.</span>'
+      + '</div>'
+    : '<button type="button" class="mini-btn plan-kit-edit-start" style="margin-bottom:8px;">✏️ Edit checklist</button>');
+  const sections = effectiveKitCategories().filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
     // Built-in and custom items merged into one alphabetical list, rather
     // than built-ins always first - a custom item you actually need to pack
     // shouldn't be buried below ones you don't. A suggested-but-not-yet-
@@ -13865,34 +13920,61 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
     const builtIn = cat.items.map(it=>{
       const fullKey = cat.key + ':' + it.key;
       const row = byKey.get(fullKey);
-      return {key: fullKey, label: it.label, checked: row ? row.ticked : true, assignedTo: row ? row.assigned_user_id : null, quantity: row ? row.quantity : '', custom: false};
+      return {
+        key: fullKey, label: it.label, custom: false,
+        needed: row ? row.needed !== false : true,
+        packed: row ? !!row.ticked : false,
+        assignedTo: row ? row.assigned_user_id : null,
+        qtyNeeded: row ? row.quantity : '',
+        qtyPacked: row ? row.quantity_packed : ''
+      };
     });
     const custom = kitRows.filter(r=> r.category === cat.key && r.label && r.item_status !== 'suggested').map(r=>
-      ({key: r.item_key, label: r.label, checked: r.ticked, assignedTo: r.assigned_user_id, quantity: r.quantity, custom: true})
+      ({
+        key: r.item_key, label: r.label, custom: true,
+        needed: r.needed !== false,
+        packed: !!r.ticked,
+        assignedTo: r.assigned_user_id,
+        qtyNeeded: r.quantity,
+        qtyPacked: r.quantity_packed
+      })
     );
-    const rows = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label)).map(r=>
-      '<label class="plan-item-row" style="display:flex;flex-direction:column;gap:4px;padding:6px 0;">'
-        + '<div style="display:flex;align-items:center;gap:8px;">'
-          + '<input type="checkbox" class="plan-kit-check" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.checked ? ' checked' : '') + '>'
+    const items = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label));
+    let rows, addBtn;
+    if(kitEditMode && isOwner){
+      // Shows every item, needed or not, so a previously-excluded one can be
+      // brought back - a "qty packed" or assignment control has no place
+      // here, those belong to the real packing list below.
+      rows = items.map(r=>
+        '<label class="plan-item-row" style="display:flex;align-items:center;gap:8px;padding:6px 0;">'
+          + '<input type="checkbox" class="plan-kit-edit-needed" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.needed ? ' checked' : '') + '>'
           + '<span style="flex:1;">' + escapeHtml(r.label) + '</span>'
-          + (r.custom && isOwner ? '<button type="button" class="mini-btn plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="padding:1px 6px;font-size:11px;">Remove</button>' : '')
-        + '</div>'
-        + '<div style="display:flex;align-items:center;gap:8px;padding-left:26px;">'
-          + '<input type="text" class="plan-kit-qty" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '" placeholder="qty" maxlength="20" value="' + escapeHtml(r.quantity || '') + '" style="width:60px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
-          + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
-        + '</div></label>'
-    ).join('');
-    // Structurally changing the checklist stays owner-only, same as editing
-    // dates - a shared mate ticks and assigns, but doesn't reshape the list
-    // out from under the owner. They can suggest an item instead (below),
-    // which is exactly this same action just pending the owner's say-so.
-    let addBtn;
-    if(isOwner){
+          + '<input type="text" class="plan-kit-edit-qty" data-item-key="' + escapeHtml(r.key) + '" placeholder="qty needed" maxlength="20" value="' + escapeHtml(r.qtyNeeded || '') + '" style="width:84px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
+          + (r.custom ? '<button type="button" class="mini-btn danger plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="padding:1px 6px;font-size:11px;">Remove</button>' : '')
+        + '</label>'
+      ).join('');
       addBtn = isPro()
         ? '<button type="button" class="mini-btn plan-kit-add" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Add item</button>'
         : '<button type="button" class="mini-btn plan-kit-upgrade" style="margin-top:4px;">+ Add item (Pro)</button>';
     }else{
-      addBtn = ownerIsPro
+      // The real packing list - only items this trip actually needs, each a
+      // genuine tick-when-packed box plus how many of it were packed.
+      rows = items.filter(r=> r.needed).map(r=>
+        '<label class="plan-item-row" style="display:flex;flex-direction:column;gap:4px;padding:6px 0;">'
+          + '<div style="display:flex;align-items:center;gap:8px;">'
+            + '<input type="checkbox" class="plan-kit-check" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.packed ? ' checked' : '') + '>'
+            + '<span style="flex:1;">' + escapeHtml(r.label) + (r.qtyNeeded ? ' <span class="muted">(need ' + escapeHtml(r.qtyNeeded) + ')</span>' : '') + '</span>'
+          + '</div>'
+          + '<div style="display:flex;align-items:center;gap:8px;padding-left:26px;">'
+            + '<input type="text" class="plan-kit-qty-packed" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '" placeholder="qty packed" maxlength="20" value="' + escapeHtml(r.qtyPacked || '') + '" style="width:84px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
+            + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
+          + '</div></label>'
+      ).join('');
+      // Structurally changing the list (what's needed, adding/removing
+      // items) now lives behind Edit checklist above, owner-only - a shared
+      // mate ticks packed/assigns/suggests here, but doesn't reshape the
+      // list out from under the owner.
+      addBtn = (!isOwner && ownerIsPro)
         ? '<button type="button" class="mini-btn plan-kit-suggest" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Suggest an item</button>'
         : '';
     }
@@ -13900,6 +13982,7 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
       + '<summary><span class="ins-group-title">' + escapeHtml(cat.label) + '</span></summary>'
       + '<div class="ins-group-body">' + rows + addBtn + '</div></details>';
   }).join('');
+  return manager + editToggle + suggestions + sections;
 }
 
 function wireKitSectionEvents(){
@@ -13912,7 +13995,7 @@ function wireKitSectionEvents(){
   function touchLocalKitRow(itemKey, category, patch){
     let row = planDetailCurrent.kitRows.find(r=> r.item_key === itemKey);
     if(!row){
-      row = {trip_plan_id: planId, item_key: itemKey, category, ticked: true, label: null, assigned_user_id: null};
+      row = {trip_plan_id: planId, item_key: itemKey, category, ticked: false, needed: true, label: null, assigned_user_id: null};
       planDetailCurrent.kitRows.push(row);
     }
     Object.assign(row, patch);
@@ -13927,11 +14010,11 @@ function wireKitSectionEvents(){
       renderResponsibilityList();
     });
   });
-  kitBody.querySelectorAll('.plan-kit-qty').forEach(inp=>{
+  kitBody.querySelectorAll('.plan-kit-qty-packed').forEach(inp=>{
     inp.addEventListener('change', ()=>{
       const qty = inp.value.trim();
-      setKitItemQuantity(planId, inp.dataset.itemKey, inp.dataset.category, qty);
-      touchLocalKitRow(inp.dataset.itemKey, inp.dataset.category, {quantity: qty || null});
+      setKitItemPackedQuantity(planId, inp.dataset.itemKey, inp.dataset.category, qty);
+      touchLocalKitRow(inp.dataset.itemKey, inp.dataset.category, {quantity_packed: qty || null});
     });
   });
   kitBody.querySelectorAll('.plan-kit-assign').forEach(sel=>{
@@ -13948,8 +14031,22 @@ function wireKitSectionEvents(){
       const cat = effectiveKitCategories().find(c=>c.key===btn.dataset.category);
       const label = (prompt('Add an item to ' + (cat ? cat.label : 'this list') + ':') || '').trim();
       if(!label) return;
-      const itemKey = btn.dataset.category + ':custom:' + uid();
-      await setKitTick(planId, itemKey, btn.dataset.category, true, label);
+      await addKitItem(planId, btn.dataset.category, label);
+      await refreshKitSection();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-edit-start').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{ kitEditMode = true; await refreshKitSection(); });
+  });
+  kitBody.querySelectorAll('.plan-kit-edit-cancel').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{ kitEditMode = false; await refreshKitSection(); });
+  });
+  kitBody.querySelectorAll('.plan-kit-edit-save').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true;
+      btn.textContent = 'Saving...';
+      await saveKitEditChanges(planId);
+      kitEditMode = false;
       await refreshKitSection();
     });
   });
@@ -14099,6 +14196,10 @@ function renderResponsibilityList(){
 }
 
 let planDetailCurrent = null; // {plan, items, isOwner, assignable} for whichever plan is open in the dialog
+// Whether the Kit checklist is showing its "shape the list" view (owner
+// decides what's needed and how much) or its normal "pack it" view (tick
+// off what's actually been packed) - see renderKitSectionsHtml.
+let kitEditMode = false;
 let planDetailVenueCoords = null; // coords staged by the "Edit venue" panel, separate from planVenueCoords below (the "Plan a trip" create form's own var) so the two never cross-contaminate
 
 let planDetailMapInstance = null;
@@ -14197,6 +14298,7 @@ async function openPlanDetail(planId){
   const modal = document.getElementById('plan-detail-modal');
   const body = document.getElementById('plan-detail-body');
   const title = document.getElementById('plan-detail-title');
+  kitEditMode = false;
   modal.showModal();
   body.innerHTML = '<div class="empty">Loading...</div>';
   let plan;
