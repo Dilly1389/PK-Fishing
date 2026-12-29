@@ -13788,12 +13788,16 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
       ({key: r.item_key, label: r.label, checked: r.ticked, assignedTo: r.assigned_user_id, quantity: r.quantity, custom: true})
     );
     const rows = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label)).map(r=>
-      '<label class="plan-item-row" style="display:flex;align-items:center;gap:8px;padding:6px 0;">'
-        + '<input type="checkbox" class="plan-kit-check" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.checked ? ' checked' : '') + '>'
-        + '<span style="flex:1;">' + escapeHtml(r.label) + '</span>'
-        + '<input type="text" class="plan-kit-qty" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '" placeholder="qty" maxlength="20" value="' + escapeHtml(r.quantity || '') + '" style="width:60px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
-        + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
-        + (r.custom && isOwner ? '<button type="button" class="mini-btn plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="margin-left:8px;padding:2px 8px;">Remove</button>' : '') + '</label>'
+      '<label class="plan-item-row" style="display:flex;flex-direction:column;gap:4px;padding:6px 0;">'
+        + '<div style="display:flex;align-items:center;gap:8px;">'
+          + '<input type="checkbox" class="plan-kit-check" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.checked ? ' checked' : '') + '>'
+          + '<span style="flex:1;">' + escapeHtml(r.label) + '</span>'
+          + (r.custom && isOwner ? '<button type="button" class="mini-btn plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="padding:1px 6px;font-size:11px;">Remove</button>' : '')
+        + '</div>'
+        + '<div style="display:flex;align-items:center;gap:8px;padding-left:26px;">'
+          + '<input type="text" class="plan-kit-qty" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '" placeholder="qty" maxlength="20" value="' + escapeHtml(r.quantity || '') + '" style="width:60px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
+          + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
+        + '</div></label>'
     ).join('');
     // Structurally changing the checklist stays owner-only, same as editing
     // dates - a shared mate ticks and assigns, but doesn't reshape the list
