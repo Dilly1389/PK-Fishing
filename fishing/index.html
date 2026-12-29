@@ -13454,6 +13454,17 @@ async function setKitTick(planId, itemKey, category, ticked, label){
   }catch(e){ console.error('setKitTick failed', e); }
 }
 
+async function suggestKitItem(planId, category, label, suggestedBy){
+  try{
+    const itemKey = category + ':custom:' + uid();
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked: true, label, item_status: 'suggested', suggested_by: suggestedBy}, 'trip_plan_id,item_key');
+  }catch(e){ console.error('suggestKitItem failed', e); }
+}
+async function approveKitSuggestion(planId, itemKey){
+  try{ await sbPatch('trip_plan_kit_items', 'trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey), {item_status: 'approved'}); }
+  catch(e){ console.error('approveKitSuggestion failed', e); }
+}
+
 async function setKitItemAssignment(planId, itemKey, category, userId){
   try{
     // A kit item with no row yet reads as ticked by default (see
@@ -13556,19 +13567,45 @@ function renderKitCategoryManagerHtml(isOwner){
     + '</div></details>';
 }
 
-function renderKitSectionsHtml(plan, kitRows, isOwner, assignable){
+// A mate can't reshape the checklist directly (same owner-only rule as
+// always), but rather than having to WhatsApp the owner to ask for
+// something added, they can suggest an item instead - it sits pending
+// until the owner approves it, same "propose then owner confirms" shape
+// as a club join request or a club meet.
+function renderKitSuggestionsHtml(kitRows, isOwner){
+  const pending = kitRows.filter(r=> r.item_status === 'suggested');
+  if(!pending.length) return '';
+  const nameOf = fid => { const p = people.find(x=> x.id === fid); return p ? p.name : 'A mate'; };
+  const catLabel = key => { const c = effectiveKitCategories().find(x=> x.key === key); return c ? c.label : key; };
+  const rows = pending.map(r=>
+    '<div class="pc-line" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">'
+      + '<span>' + escapeHtml(r.label) + '</span><span class="muted">— ' + escapeHtml(catLabel(r.category)) + ', suggested by ' + escapeHtml(nameOf(r.suggested_by)) + '</span>'
+      + (isOwner
+        ? '<button type="button" class="mini-btn plan-kit-suggestion-approve" data-item-key="' + escapeHtml(r.item_key) + '" style="padding:2px 8px;">Approve</button>'
+          + '<button type="button" class="mini-btn danger plan-kit-suggestion-reject" data-item-key="' + escapeHtml(r.item_key) + '" style="padding:2px 8px;">Reject</button>'
+        : '<span class="muted">(pending)</span>')
+      + '</div>'
+  ).join('');
+  return '<details class="ins-group" data-plan-group="kit-suggestions" style="margin-bottom:8px;" open><summary><span class="ins-group-title">💡 Suggested items (' + pending.length + ')</span></summary>'
+    + '<div class="ins-group-body">' + rows + '</div></details>';
+}
+
+function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
   const byKey = new Map(kitRows.map(r=>[r.item_key, r]));
   const manager = renderKitCategoryManagerHtml(isOwner);
-  return manager + effectiveKitCategories().filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
+  const suggestions = renderKitSuggestionsHtml(kitRows, isOwner);
+  return manager + suggestions + effectiveKitCategories().filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
     // Built-in and custom items merged into one alphabetical list, rather
     // than built-ins always first - a custom item you actually need to pack
-    // shouldn't be buried below ones you don't.
+    // shouldn't be buried below ones you don't. A suggested-but-not-yet-
+    // approved item stays out of this list entirely - it lives in the
+    // Suggested items panel above until the owner approves it.
     const builtIn = cat.items.map(it=>{
       const fullKey = cat.key + ':' + it.key;
       const row = byKey.get(fullKey);
       return {key: fullKey, label: it.label, checked: row ? row.ticked : true, assignedTo: row ? row.assigned_user_id : null, custom: false};
     });
-    const custom = kitRows.filter(r=> r.category === cat.key && r.label).map(r=>
+    const custom = kitRows.filter(r=> r.category === cat.key && r.label && r.item_status !== 'suggested').map(r=>
       ({key: r.item_key, label: r.label, checked: r.ticked, assignedTo: r.assigned_user_id, custom: true})
     );
     const rows = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label)).map(r=>
@@ -13578,12 +13615,20 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable){
         + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
         + (r.custom && isOwner ? '<button type="button" class="mini-btn plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="margin-left:8px;padding:2px 8px;">Remove</button>' : '') + '</label>'
     ).join('');
-    // Structurally changing the checklist (adding/removing a custom item) stays
-    // owner-only, same as editing dates - a shared mate ticks and assigns, but
-    // doesn't reshape the list out from under the owner.
-    const addBtn = !isOwner ? '' : (isPro()
-      ? '<button type="button" class="mini-btn plan-kit-add" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Add item</button>'
-      : '<button type="button" class="mini-btn plan-kit-upgrade" style="margin-top:4px;">+ Add item (Pro)</button>');
+    // Structurally changing the checklist stays owner-only, same as editing
+    // dates - a shared mate ticks and assigns, but doesn't reshape the list
+    // out from under the owner. They can suggest an item instead (below),
+    // which is exactly this same action just pending the owner's say-so.
+    let addBtn;
+    if(isOwner){
+      addBtn = isPro()
+        ? '<button type="button" class="mini-btn plan-kit-add" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Add item</button>'
+        : '<button type="button" class="mini-btn plan-kit-upgrade" style="margin-top:4px;">+ Add item (Pro)</button>';
+    }else{
+      addBtn = ownerIsPro
+        ? '<button type="button" class="mini-btn plan-kit-suggest" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Suggest an item</button>'
+        : '';
+    }
     return '<details class="ins-group" data-plan-group="' + escapeHtml(cat.key) + '">'
       + '<summary><span class="ins-group-title">' + escapeHtml(cat.label) + '</span></summary>'
       + '<div class="ins-group-body">' + rows + addBtn + '</div></details>';
@@ -13637,6 +13682,30 @@ function wireKitSectionEvents(){
   kitBody.querySelectorAll('.plan-kit-upgrade').forEach(btn=>{
     btn.addEventListener('click', ()=> openUpgrade('Adding your own kit items is a Pro feature.'));
   });
+  kitBody.querySelectorAll('.plan-kit-suggest').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const cat = effectiveKitCategories().find(c=>c.key===btn.dataset.category);
+      const label = (prompt('Suggest an item for ' + (cat ? cat.label : 'this list') + ' - the owner will need to approve it:') || '').trim();
+      if(!label) return;
+      const myId = getMyFishermanId();
+      await suggestKitItem(planId, btn.dataset.category, label, myId);
+      await refreshKitSection();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-suggestion-approve').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true;
+      await approveKitSuggestion(planId, btn.dataset.itemKey);
+      await refreshKitSection();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-suggestion-reject').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      btn.disabled = true;
+      await deleteKitItem(planId, btn.dataset.itemKey);
+      await refreshKitSection();
+    });
+  });
   kitBody.querySelectorAll('.plan-kit-remove').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
       await deleteKitItem(planId, btn.dataset.itemKey);
@@ -13689,7 +13758,7 @@ async function refreshKitSection(){
   if(!planDetailCurrent) return;
   const kitRows = await loadKitRows(planDetailCurrent.plan.id);
   planDetailCurrent.kitRows = kitRows;
-  document.getElementById('plan-kit-body').innerHTML = renderKitSectionsHtml(planDetailCurrent.plan, kitRows, planDetailCurrent.isOwner, planDetailCurrent.assignable);
+  document.getElementById('plan-kit-body').innerHTML = renderKitSectionsHtml(planDetailCurrent.plan, kitRows, planDetailCurrent.isOwner, planDetailCurrent.assignable, planDetailCurrent.ownerIsPro);
   wireKitSectionEvents();
   renderResponsibilityList();
 }
@@ -13907,7 +13976,7 @@ async function openPlanDetail(planId){
     });
   }
 
-  planDetailCurrent = {plan, items, isOwner, assignable, ticks, assignments: planTicks.assignments, kitRows};
+  planDetailCurrent = {plan, items, isOwner, assignable, ticks, assignments: planTicks.assignments, kitRows, ownerIsPro};
 
   const hasCoords = venue && venue.latitude != null && venue.longitude != null;
   const ownerName = isOwner ? null : (people.find(p=> p.user_id === plan.owner_user_id) || {}).name;
@@ -13942,7 +14011,7 @@ async function openPlanDetail(planId){
     + (isOwner ? renderPlanRestockHtml()
       + '<details class="ins-group" data-plan-group="tackle"><summary><span class="ins-group-title">Tackle box</span></summary>'
         + '<div class="ins-group-body">' + renderPlanChecklistHtml(items, ticks, planTicks.assignments, assignable) + '</div></details>' : '')
-    + '<div id="plan-kit-body">' + renderKitSectionsHtml(plan, kitRows, isOwner, assignable) + '</div>';
+    + '<div id="plan-kit-body">' + renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro) + '</div>';
 
   document.getElementById('plan-detail-delete').style.display = isOwner ? '' : 'none';
 
