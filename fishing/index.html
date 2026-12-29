@@ -1715,6 +1715,16 @@
         </div>
       </section>
 
+      <section class="card" id="referral-card" style="display:none;">
+        <h2>Refer a mate</h2>
+        <p class="pc-line muted">Share your link. Once your mate logs 5 catches or blanks, you get 14 days of Pro, free.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="referral-link" readonly style="flex:1;min-width:180px;">
+          <button type="button" class="mini-btn" id="referral-copy-btn">Copy</button>
+        </div>
+        <p class="pc-line muted" style="margin-top:8px;">Or share the code: <b id="referral-code-text"></b></p>
+      </section>
+
       <section class="card" id="export-csv-card" style="display:none;">
         <h2>Export my catches</h2>
         <p class="pc-line muted">Downloads every catch and blank you've logged as a CSV file, for your own records or to open in a spreadsheet.</p>
@@ -5823,6 +5833,33 @@ function startGoogleSignIn(){
   window.location.href = AUTH_URL + '/authorize?provider=google&redirect_to=' + redirectTo;
 }
 
+// Referral code - captured from ?ref= at whatever point it's first seen,
+// then also stashed in localStorage (not just a module var) specifically
+// because Google sign-in navigates away to accounts.google.com and back
+// with a bare redirect URL (see startGoogleSignIn - no query string
+// survives that round trip), unlike every other pending-X pattern in this
+// app which only needs to survive an in-page flow.
+let pendingReferralCode = (function(){
+  const fromUrl = new URLSearchParams(window.location.search).get('ref');
+  if(fromUrl){
+    const code = fromUrl.toUpperCase();
+    try{ localStorage.setItem('pk_pending_ref', code); }catch(e){}
+    return code;
+  }
+  try{ return localStorage.getItem('pk_pending_ref'); }catch(e){ return null; }
+})();
+function clearPendingReferralCode(){
+  pendingReferralCode = null;
+  try{ localStorage.removeItem('pk_pending_ref'); }catch(e){}
+}
+async function resolveReferrerIdFromCode(code){
+  if(!code) return null;
+  try{
+    const rows = await sbGet('fishermen?select=id&referral_code=eq.'+encodeURIComponent(code)+'&limit=1');
+    return rows[0] ? rows[0].id : null;
+  }catch(e){ console.error('resolveReferrerIdFromCode failed', e); return null; }
+}
+
 let pendingRecovery = null; // {accessToken, refreshToken} while someone is mid password-reset
 
 async function handleOAuthReturn(){
@@ -5880,7 +5917,9 @@ async function ensureProfileForCurrentUser(){
     const fallbackName = (session.user.user_metadata && session.user.user_metadata.full_name)
       || (email ? email.split('@')[0] : 'Angler');
     const newId = uid();
-    await insertFisherman(newId, fallbackName, '', 1, '', email, session.user.id);
+    const referredBy = await resolveReferrerIdFromCode(pendingReferralCode);
+    await insertFisherman(newId, fallbackName, '', 1, '', email, session.user.id, null, null, referredBy);
+    clearPendingReferralCode();
     await loadPeople();
     return {id: newId, isNew: true};
   }catch(e){ console.error('Could not create profile', e); return null; }
@@ -5932,6 +5971,15 @@ function renderAccountArea(){
       // Don't rely on buildRodCards having already run this session for
       // this - make sure the select/buttons are populated right now too.
       refreshCatchTypeOptionsForWater();
+    }
+    const referralCard = document.getElementById('referral-card');
+    if(referralCard){
+      referralCard.style.display = 'block';
+      sbRpc('get_or_create_my_referral_code', {}).then(code=>{
+        if(!code) return;
+        document.getElementById('referral-code-text').textContent = code;
+        document.getElementById('referral-link').value = window.location.origin + window.location.pathname + '?ref=' + code;
+      }).catch(e=> console.error('get_or_create_my_referral_code failed', e));
     }
     if(dangerCard) dangerCard.style.display = 'block';
     if(exportCsvCard){
@@ -6399,7 +6447,9 @@ document.getElementById('signup-btn').addEventListener('click', async ()=>{
       st.textContent = 'Account created — linked to your existing profile!';
     }else{
       id = uid();
-      await insertFisherman(id, name, '', rods, '', email, authData.user.id, firstName, lastName);
+      const referredBy = await resolveReferrerIdFromCode(pendingReferralCode);
+      await insertFisherman(id, name, '', rods, '', email, authData.user.id, firstName, lastName, referredBy);
+      clearPendingReferralCode();
       await sbPatch('fishermen', 'id=eq.'+id, {country});
       people.push({
         id, name, dam:'', rods, competition:'', email, country,
@@ -6467,7 +6517,9 @@ await loadTackleCategoryOptions();
         // No profile exists anywhere for this account — create one fresh instead of leaving them stuck
         const fallbackName = email.split('@')[0];
         const newId = uid();
-        await insertFisherman(newId, fallbackName, '', 1, '', email, authData.user.id);
+        const referredBy = await resolveReferrerIdFromCode(pendingReferralCode);
+        await insertFisherman(newId, fallbackName, '', 1, '', email, authData.user.id, null, null, referredBy);
+        clearPendingReferralCode();
         await loadPeople();
         renderAccountArea();
         myFishermanId = newId;
@@ -7975,6 +8027,18 @@ document.getElementById('angler-page-copy-btn').addEventListener('click', async 
     input.select();
   }
 });
+document.getElementById('referral-copy-btn').addEventListener('click', async ()=>{
+  const btn = document.getElementById('referral-copy-btn');
+  const input = document.getElementById('referral-link');
+  try{
+    await navigator.clipboard.writeText(input.value);
+    const original = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(()=> btn.textContent = original, 1600);
+  }catch(e){
+    input.select();
+  }
+});
 
 async function loadMyNotifications(){
   if(!isSignedIn()) return [];
@@ -8141,6 +8205,8 @@ async function goToNotificationTarget(n){
     goToTab('plan');
   }else if(n.target_type === 'fish_of_the_week'){
     openFishOfWeekConsent(n.target_id);
+  }else if(n.target_type === 'account'){
+    goToTab('schedule');
   }
 }
 
@@ -9817,8 +9883,8 @@ await loadTackleCategoryOptions();
   }
 });
 
-async function insertFisherman(id,name,dam,rods,competition,email,userId,firstName,lastName){
-  await sbPost('fishermen', {id,name,dam,rods,competition,email: email || null, user_id: userId || null, first_name: firstName || null, last_name: lastName || null});
+async function insertFisherman(id,name,dam,rods,competition,email,userId,firstName,lastName,referredBy){
+  await sbPost('fishermen', {id,name,dam,rods,competition,email: email || null, user_id: userId || null, first_name: firstName || null, last_name: lastName || null, referred_by: referredBy || null});
   const rows = RODS.map(r=>({fisherman_id:id, rod:r, running:false, start_ts:null, accumulated_ms:0, bom:'', hook1_note:'', hook2_note:'', hook3_note:'', identifier:'', dot_color:'#C1440E', rig:'', hook_count:2}));
   await sbPost('rod_state', rows);
 }
@@ -15993,6 +16059,13 @@ async function syncBadgeEvents(fishermanId){
 async function checkAndAwardBadges(){
   const myId = getMyFishermanId();
   if(!isSignedIn() || !myId || !navigator.onLine) return;
+  // Piggybacks on the same "run passively after signed-in activity" timing
+  // as the badge check below - the referrer's reward has no natural button
+  // for the REFERRED angler to press (they don't benefit from it), so this
+  // has to be checked for them rather than waited on. The RPC itself is the
+  // real gate (re-verifies the catch count, the cap, everything) - this is
+  // just a cheap, safe-to-repeat ping.
+  sbRpc('claim_referral_reward', {}).catch(e=> console.error('claim_referral_reward failed', e));
   try{
     const [existing, stats] = await Promise.all([
       loadBadgesFor(myId),
