@@ -742,18 +742,26 @@
      into and expect to navigate back out of (see the history wiring these
      share) - full-bleed, no visible card edges or dimmed backdrop, so they
      read as a real screen instead of a popup over the page underneath. */
-  dialog#profile-modal, dialog#photo-modal{
+  dialog#profile-modal, dialog#photo-modal, dialog#badge-bookcase-modal,
+  dialog#clubs-modal, dialog#club-detail-modal, dialog#competition-detail-modal, dialog#friends-modal,
+  dialog#forecast-modal, dialog#session-recap-modal, dialog#shared-session-modal, dialog#notif-modal{
     max-width:100vw; max-height:100dvh; width:100vw; height:100dvh; margin:0;
   }
-  dialog#profile-modal::backdrop, dialog#photo-modal::backdrop{
+  dialog#profile-modal::backdrop, dialog#photo-modal::backdrop, dialog#badge-bookcase-modal::backdrop,
+  dialog#clubs-modal::backdrop, dialog#club-detail-modal::backdrop, dialog#competition-detail-modal::backdrop, dialog#friends-modal::backdrop,
+  dialog#forecast-modal::backdrop, dialog#session-recap-modal::backdrop, dialog#shared-session-modal::backdrop, dialog#notif-modal::backdrop{
     background:var(--card-bg);
   }
-  dialog#profile-modal .modal-card, dialog#photo-modal .modal-card{
+  dialog#profile-modal .modal-card, dialog#photo-modal .modal-card, dialog#badge-bookcase-modal .modal-card,
+  dialog#clubs-modal .modal-card, dialog#club-detail-modal .modal-card, dialog#competition-detail-modal .modal-card, dialog#friends-modal .modal-card,
+  dialog#forecast-modal .modal-card, dialog#session-recap-modal .modal-card, dialog#shared-session-modal .modal-card, dialog#notif-modal .modal-card{
     max-width:100vw; width:100vw; max-height:100dvh; height:100dvh;
     border-radius:0; border:none; margin:0; padding-top:56px;
     overflow-y:auto; -webkit-overflow-scrolling:touch;
   }
-  dialog#profile-modal #profile-modal-x, dialog#photo-modal #photo-modal-x{
+  dialog#profile-modal #profile-modal-x, dialog#photo-modal #photo-modal-x, dialog#badge-bookcase-modal #badge-bookcase-x,
+  dialog#clubs-modal #clubs-x, dialog#club-detail-modal #club-detail-x, dialog#competition-detail-modal #competition-detail-x, dialog#friends-modal #friends-x,
+  dialog#forecast-modal #forecast-modal-x, dialog#session-recap-modal #session-recap-x, dialog#shared-session-modal #shared-session-x, dialog#notif-modal #notif-modal-x{
     position:fixed; top:14px; left:14px; right:auto;
     background:rgba(0,0,0,0.55); color:#fff; border:none; border-radius:50%;
     width:36px; height:36px; font-size:20px; line-height:1; cursor:pointer; z-index:6;
@@ -761,7 +769,8 @@
   /* Redundant once there's a back arrow in the corner and the browser back
      button/gesture both close it - a real screen doesn't also have a
      bottom "Close" button. */
-  dialog#profile-modal #profile-close{display:none;}
+  dialog#profile-modal #profile-close, dialog#badge-bookcase-modal #badge-bookcase-close,
+  dialog#competition-detail-modal #competition-detail-close, dialog#notif-modal #notif-close{display:none;}
   /* Weather is a quick lookup, not a destination - a bottom sheet anchored
      to the bottom of the screen, not a centered card, so whatever page
      you opened it from (Home, a session) still feels present behind it. */
@@ -2801,7 +2810,8 @@
 </dialog>
 
 <dialog id="notif-modal" closedby="any" aria-label="Notifications">
-  <div class="modal-card">
+  <div class="modal-card" style="position:relative;">
+    <button type="button" id="notif-modal-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
     <h3 style="margin-top:0;">Notifications</h3>
     <div style="display:flex;gap:8px;margin-bottom:10px;">
       <button class="mini-btn" id="notif-mark-all-read">Mark all as read</button>
@@ -20879,6 +20889,9 @@ document.getElementById('notif-bell').addEventListener('click', ()=>{
   renderNotifPanel();
 });
 document.getElementById('notif-close').addEventListener('click', ()=>{
+  document.getElementById('notif-modal').close();
+});
+document.getElementById('notif-modal-x').addEventListener('click', ()=>{
   document.getElementById('notif-modal').close();
 });
 document.getElementById('notif-clear-all').addEventListener('click', async ()=>{
