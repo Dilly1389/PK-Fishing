@@ -1681,6 +1681,13 @@
               <option value="device">Match my device</option>
             </select>
           </div>
+          <div class="field">
+            <label>Birthday</label>
+            <input type="date" id="birthday-input" style="max-width:220px;">
+            <button type="button" class="mini-btn" id="save-birthday-btn" style="margin-top:6px;">Save</button>
+            <div class="status" id="birthday-status"></div>
+            <p class="pc-line muted" style="margin-top:4px;">Only used for your Birthday Catch badge — the year isn't stored.</p>
+          </div>
           <div id="sharing-prefs-wrap" style="display:none;">
             <p class="sub-heading">Privacy</p>
             <p class="pc-line muted">A catch card is a nice way to show off a catch outside the app. Decide whether other anglers can share your catches too, or keep that to just you.</p>
@@ -2759,6 +2766,7 @@
 <dialog id="badge-detail-modal" closedby="any" aria-label="Badge details">
   <div class="modal-card" style="text-align:center;max-height:82vh;overflow-y:auto;">
     <img id="badge-detail-img" src="" alt="" loading="lazy" decoding="async" style="margin:0 auto 12px;display:block;">
+    <div id="badge-detail-emoji-fallback" style="display:none;font-size:48px;text-align:center;margin:0 auto 12px;"></div>
     <h3 id="badge-detail-title" style="margin:0 0 6px;"></h3>
     <p class="pc-line muted" id="badge-detail-desc" style="margin-bottom:4px;"></p>
     <p class="pc-line muted" id="badge-detail-when"></p>
@@ -3508,19 +3516,20 @@ const BADGE_DEFS = [
    count: s=> s.nightCatchCount},
   {key:'full_moon',      emoji:'🌕', name:'Full Moon Fish',    desc:'Caught a fish on a full moon',
    count: s=> s.fullMoonCatchCount},
-  // Calendar badges: judged from the catch's own date, not weather or time
-  // of day - a catch's date is trusted even when has_known_time is false,
-  // since that flag is only about the clock time, not which day it was.
-  {key:'new_years_bite', emoji:'🎆', name:"New Year's Bite",   desc:'Caught a fish on New Year’s Day',
-   count: s=> s.newYearsCatchCount},
-  {key:'festive_catch',  emoji:'🎄', name:'Festive Catch',     desc:'Caught a fish on Christmas Day',
-   count: s=> s.christmasCatchCount},
-  {key:'heritage_day_catch', emoji:'🔥', name:'Heritage Day Catch', desc:'Caught a fish on Heritage Day (24 September)',
-   count: s=> s.heritageDayCatchCount},
   {key:'ten_sessions',   emoji:'⏱️', name:'Regular',           desc:'Fished 10 sessions',
    test: s=> s.sessionCount >= 10},
   {key:'three_venues',   emoji:'📍', name:'Explorer',          desc:'Fished 3 different venues',
    test: s=> s.venueCount >= 3},
+  {key:'home_water',     emoji:'🏠', name:'Home Water',        desc:'Fished the same venue 5 times or more',
+   test: s=> s.homeWaterQualifies},
+  {key:'venue_best',     emoji:'📏', name:'Venue Best',        desc:'Beat your own best catch at a venue',
+   count: s=> s.venueBestCount},
+  {key:'new_water',      emoji:'🧭', name:'New Water',         desc:'Fished a venue for the first time',
+   count: s=> s.venueCount},
+  {key:'regular_haunt',  emoji:'📅', name:'Regular Haunt',     desc:'Fished the same venue 3 times within 30 days',
+   test: s=> s.regularHauntQualifies},
+  {key:'come_back_kid',  emoji:'🔄', name:'Come Back Kid',     desc:'Caught a fish right after two blank sessions in a row',
+   count: s=> s.comeBackKidCount},
   {key:'competitor',     emoji:'🏆', name:'Competitor',        desc:'Took part in a competition',
    count: s=> s.competitionCount},
   {key:'grand_slam',     emoji:'🎖️', name:'Grand Slam',        desc:'Caught every species in your Reel Records',
@@ -3541,7 +3550,30 @@ const BADGE_DEFS = [
   {key:'frosty',         emoji:'❄️', name:'Frosty',            desc:'Caught a fish when it was 2°C or colder',
    count: s=> s.frostCatchCount},
   {key:'stormchaser',    emoji:'⛈️', name:'Stormchaser',       desc:'Caught a fish in a storm: wind of 20 km/h or more, rain and low pressure (under 1000 hPa), all at once',
-   count: s=> s.stormCatchCount}
+   count: s=> s.stormCatchCount},
+  {key:'new_moon_fish',  emoji:'🌑', name:'New Moon Fish',     desc:'Caught a fish on a new moon',
+   count: s=> s.newMoonCatchCount},
+  {key:'bluebird_day',   emoji:'🌤️', name:'Bluebird Day',      desc:'Caught a fish under clear skies (10% cloud cover or less)',
+   count: s=> s.bluebirdCatchCount},
+  {key:'dead_calm',      emoji:'🪞', name:'Dead Calm',         desc:'Caught a fish in near-zero wind (5 km/h or less)',
+   count: s=> s.deadCalmCatchCount},
+  // Calendar badges: judged from the catch's own date, not weather or time
+  // of day - a catch's date is trusted even when has_known_time is false,
+  // since that flag is only about the clock time, not which day it was.
+  // Public Holiday Catch replaces the three single-day holiday badges this
+  // app used to have (New Year's Bite / Festive Catch / Heritage Day Catch) -
+  // one consolidated badge covering every SA public holiday, not three that
+  // all fire on their own single days.
+  {key:'public_holiday_catch', emoji:'🇿🇦', name:'Public Holiday Catch', desc:'Caught a fish on a South African public holiday',
+   count: s=> s.publicHolidayCatchCount},
+  {key:'birthday_catch', emoji:'🎂', name:'Birthday Catch',    desc:'Caught a fish on your own birthday',
+   count: s=> s.birthdayCatchCount},
+  {key:'solstice_catch', emoji:'☀️', name:'Solstice Catch',    desc:'Caught a fish on the summer or winter solstice',
+   count: s=> s.solsticeCatchCount},
+  {key:'leap_day_catch', emoji:'🐸', name:'Leap Day Catch',    desc:'Caught a fish on the 29th of February',
+   count: s=> s.leapDayCatchCount},
+  {key:'friday_13th_catch', emoji:'🐈‍⬛', name:'Friday the 13th Catch', desc:'Caught a fish on Friday the 13th',
+   count: s=> s.friday13thCatchCount}
 ];
 
 // Shelf order in the Fins of Fame cabinet: catches, then variety, then
@@ -3549,10 +3581,10 @@ const BADGE_DEFS = [
 const BADGE_CABINET_ORDER = [
   'first_catch','catch_10','catch_50','catch_100','ten_kg','beat_your_best',
   'five_species','grand_slam','rare_catch',
-  'first_blank','ten_sessions','three_venues',
+  'first_blank','ten_sessions','three_venues','home_water','venue_best','new_water','regular_haunt','come_back_kid',
   'night_owl','competitor',
-  'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon',
-  'new_years_bite','festive_catch','heritage_day_catch'
+  'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon','new_moon_fish','bluebird_day','dead_calm',
+  'public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'
 ];
 function cabinetOrderedBadgeDefs(){
   const rank = k=>{ const i = BADGE_CABINET_ORDER.indexOf(k); return i === -1 ? BADGE_CABINET_ORDER.length : i; };
@@ -3568,11 +3600,13 @@ const WEATHER_BADGE_LIMITS = {
   pressureShiftHpa: 3.5,
   heatC: 35,
   frostC: 2,
-  stormPressureHpa: 1000
+  stormPressureHpa: 1000,
+  calmWindKmh: 5,
+  clearCloudPct: 10
 };
 function weatherBadgeFlags(w){
   const L = WEATHER_BADGE_LIMITS;
-  const flags = {wind:false, rain:false, pressureShift:false, heat:false, frost:false, storm:false};
+  const flags = {wind:false, rain:false, pressureShift:false, heat:false, frost:false, storm:false, calm:false, clear:false};
   if(!w) return flags;
   const has = v => v !== null && v !== undefined && isFinite(v);
   flags.wind = has(w.windSpeed) && w.windSpeed >= L.windKmh;
@@ -3581,7 +3615,24 @@ function weatherBadgeFlags(w){
   flags.heat = has(w.temp) && w.temp >= L.heatC;
   flags.frost = has(w.temp) && w.temp <= L.frostC;
   flags.storm = flags.wind && flags.rain && has(w.pressure) && w.pressure < L.stormPressureHpa;
+  flags.calm = has(w.windSpeed) && w.windSpeed <= L.calmWindKmh;
+  flags.clear = has(w.cloudCover) && w.cloudCover <= L.clearCloudPct;
   return flags;
+}
+
+// South African public holidays (fixed-date ones only - Good Friday/Family
+// Day move with Easter and aren't covered here). [month, day], month 0-indexed.
+const SA_PUBLIC_HOLIDAYS = [
+  [0,1], [2,21], [3,27], [4,1], [5,16], [7,9], [8,24], [11,16], [11,25], [11,26]
+];
+function isSAPublicHoliday(d){
+  return SA_PUBLIC_HOLIDAYS.some(([m,day])=> d.getMonth() === m && d.getDate() === day);
+}
+// Solstice dates drift by a day year to year - a 3-day window around each
+// covers every year without needing real astronomical calculation.
+function isSolstice(d){
+  const m = d.getMonth(), day = d.getDate();
+  return (m === 5 && day >= 20 && day <= 22) || (m === 11 && day >= 20 && day <= 22);
 }
 
 // Competition badges are a different shape to the ones above: awarded by
@@ -6037,6 +6088,14 @@ function renderAccountArea(){
       const feedCb = document.getElementById('hide-catches-from-feed-pref');
       if(feedCb) feedCb.checked = !!(me && me.hide_catches_from_feed);
     }
+    const birthdayInput = document.getElementById('birthday-input');
+    if(birthdayInput){
+      const bdMyId = getMyFishermanId();
+      const bdMe = bdMyId ? people.find(p=>p.id===bdMyId) : null;
+      birthdayInput.value = (bdMe && bdMe.birth_month && bdMe.birth_day)
+        ? '2000-' + String(bdMe.birth_month).padStart(2,'0') + '-' + String(bdMe.birth_day).padStart(2,'0')
+        : '';
+    }
     const anglerPageCard = document.getElementById('angler-page-card');
     if(anglerPageCard){
       anglerPageCard.style.display = 'block';
@@ -7487,7 +7546,7 @@ function refreshCompetitionForm(){
     if(!pro) cb.checked = false;
   });
 }
-const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','night_owl','full_moon','grand_slam','rare_catch','new_years_bite','festive_catch','heritage_day_catch'];
+const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','night_owl','full_moon','grand_slam','rare_catch','new_moon_fish','bluebird_day','dead_calm','public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'];
 function isMyFishermanId(id){
   const mine = (session && session.user) ? people.find(p=>p.user_id===session.user.id) : null;
   return !!(mine && id && mine.id === id);
@@ -8010,6 +8069,30 @@ document.getElementById('save-sharing-pref-btn').addEventListener('click', async
     await sbPatch('fishermen', 'id=eq.'+myId, {allow_mates_share_catches: allow, hide_from_directory: hideFromDirectory, hide_catches_from_feed: hideFromFeed});
     const me = people.find(p=>p.id===myId);
     if(me){ me.allow_mates_share_catches = allow; me.hide_from_directory = hideFromDirectory; me.hide_catches_from_feed = hideFromFeed; }
+    st.textContent = 'Saved.';
+    setTimeout(()=> st.textContent='', 1200);
+  }catch(e){
+    console.error(e);
+    st.textContent = 'Could not save: ' + (e.message || 'unknown error');
+  }
+});
+document.getElementById('save-birthday-btn').addEventListener('click', async ()=>{
+  const st = document.getElementById('birthday-status');
+  if(!isSignedIn()) return;
+  const myId = getMyFishermanId();
+  if(!myId) return;
+  const val = document.getElementById('birthday-input').value; // 'YYYY-MM-DD' or ''
+  let birthMonth = null, birthDay = null;
+  if(val){
+    const parts = val.split('-');
+    birthMonth = parseInt(parts[1], 10);
+    birthDay = parseInt(parts[2], 10);
+  }
+  st.textContent = 'Saving...';
+  try{
+    await sbPatch('fishermen', 'id=eq.'+myId, {birth_month: birthMonth, birth_day: birthDay});
+    const me = people.find(p=>p.id===myId);
+    if(me){ me.birth_month = birthMonth; me.birth_day = birthDay; }
     st.textContent = 'Saved.';
     setTimeout(()=> st.textContent='', 1200);
   }catch(e){
@@ -15973,22 +16056,30 @@ async function computeBadgeStats(fishermanId){
       return new Date(c.time).getHours() < 6;
     }).length,
     fullMoonCatchCount: caught.filter(c=> c.moonPhase === 'Full Moon').length,
-    newYearsCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 0 && d.getDate() === 1; }).length,
-    christmasCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 11 && d.getDate() === 25; }).length,
-    heritageDayCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 8 && d.getDate() === 24; }).length,
+    newMoonCatchCount: caught.filter(c=> c.moonPhase === 'New Moon').length,
+    publicHolidayCatchCount: caught.filter(c=> isSAPublicHoliday(new Date(c.time))).length,
+    solsticeCatchCount: caught.filter(c=> isSolstice(new Date(c.time))).length,
+    leapDayCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 1 && d.getDate() === 29; }).length,
+    friday13thCatchCount: caught.filter(c=>{ const d = new Date(c.time); return d.getDate() === 13 && d.getDay() === 5; }).length,
+    birthdayCatchCount: 0,
     // "Fished 3 venues", not "caught at 3 venues" - a blank session still
     // counts, so this reads from every logged entry, not just the catches.
     // Competitor stays caught-only on purpose: taking part only counts once
     // you've actually landed something in it (see computeBadgeEvents below).
     venueCount: new Set(catches.map(c=>c.venueId).filter(Boolean)).size,
     sessionCount: 0,
+    homeWaterQualifies: false,
+    regularHauntQualifies: false,
+    comeBackKidCount: 0,
+    venueBestCount: 0,
     competitionCount: new Set(caught.map(c=>c.competitionId).filter(Boolean)).size,
     rareCatchCount: caught.filter(c=> RARE_SPECIES.includes(c.type)).length,
     recordSpeciesTotal: 0,
     recordSpeciesCaught: 0,
     beatenOwnPbCount: 0,
     windCatchCount: 0, pressureShiftCatchCount: 0, rainCatchCount: 0,
-    heatCatchCount: 0, frostCatchCount: 0, stormCatchCount: 0
+    heatCatchCount: 0, frostCatchCount: 0, stormCatchCount: 0,
+    deadCalmCatchCount: 0, bluebirdCatchCount: 0
   };
   caught.forEach(c=>{
     const f = weatherBadgeFlags(c.weather);
@@ -15998,6 +16089,8 @@ async function computeBadgeStats(fishermanId){
     if(f.heat) stats.heatCatchCount++;
     if(f.frost) stats.frostCatchCount++;
     if(f.storm) stats.stormCatchCount++;
+    if(f.calm) stats.deadCalmCatchCount++;
+    if(f.clear) stats.bluebirdCatchCount++;
   });
 
   // Grand Slam — every species this angler has chosen for Reel Records
@@ -16006,6 +16099,15 @@ async function computeBadgeStats(fishermanId){
   const caughtSpecies = new Set(caught.map(c=>c.type).filter(Boolean));
   stats.recordSpeciesTotal = recordSpecies.length;
   stats.recordSpeciesCaught = recordSpecies.filter(s=> caughtSpecies.has(s)).length;
+
+  // Birthday Catch — only computable once the angler has set their birthday
+  // in Profile (month/day only, no year stored)
+  if(person && person.birth_month && person.birth_day){
+    stats.birthdayCatchCount = caught.filter(c=>{
+      const d = new Date(c.time);
+      return (d.getMonth() + 1) === person.birth_month && d.getDate() === person.birth_day;
+    }).length;
+  }
 
   // Beaten your own PB — for any species, a later catch outweighs an earlier one
   const bySpecies = {};
@@ -16018,12 +16120,56 @@ async function computeBadgeStats(fishermanId){
       bySpecies[c.type] = c.weight;
     }
   });
+
+  // Venue Best — same idea as Personal Best above, but per-venue instead of
+  // per-species: a later catch at a venue outweighs the best one landed there before
+  const bestByVenue = {};
+  caught.slice().sort((a,b)=> a.time - b.time).forEach(c=>{
+    if(!c.venueId || !(c.weight > 0)) return;
+    if(bestByVenue[c.venueId] === undefined){
+      bestByVenue[c.venueId] = c.weight;
+    }else if(c.weight > bestByVenue[c.venueId]){
+      stats.venueBestCount++;
+      bestByVenue[c.venueId] = c.weight;
+    }
+  });
+
   try{
-    const sessions = await sbGet('sessions?select=id,ended_at&fisherman_id=eq.'+fishermanId);
+    const sessions = await sbGet('sessions?select=id,ended_at,started_at,venue_id&fisherman_id=eq.'+fishermanId);
     stats.sessionCount = sessions.length;
     // A blank session is one that's finished with no fish caught in it at all
     const caughtSessionIds = new Set(caught.map(c=>c.sessionId).filter(Boolean));
     stats.blankSessionCount = sessions.filter(s=> s.ended_at && !caughtSessionIds.has(s.id)).length;
+
+    // Home Water / Regular Haunt — how often the same venue comes up across
+    // all logged sessions, not just the ones with a catch
+    const sessionsByVenue = {};
+    sessions.forEach(s=>{
+      if(!s.venue_id) return;
+      (sessionsByVenue[s.venue_id] = sessionsByVenue[s.venue_id] || []).push(s.started_at);
+    });
+    stats.homeWaterQualifies = Object.values(sessionsByVenue).some(arr=> arr.length >= 5);
+    stats.regularHauntQualifies = Object.values(sessionsByVenue).some(arr=>{
+      if(arr.length < 3) return false;
+      const times = arr.map(t=> new Date(t).getTime()).sort((a,b)=> a-b);
+      for(let i=0; i+2<times.length; i++){
+        if(times[i+2] - times[i] <= 30*86400000) return true;
+      }
+      return false;
+    });
+
+    // Come Back Kid — a session with a catch right after two blank sessions
+    // in a row, walked in session order
+    let blankStreak = 0;
+    sessions.slice().sort((a,b)=> new Date(a.started_at) - new Date(b.started_at)).forEach(s=>{
+      const hadCatch = caughtSessionIds.has(s.id);
+      if(hadCatch){
+        if(blankStreak >= 2) stats.comeBackKidCount++;
+        blankStreak = 0;
+      }else if(s.ended_at){
+        blankStreak++;
+      }
+    });
   }catch(e){ console.error(e); }
   return stats;
 }
@@ -16071,17 +16217,28 @@ async function computeBadgeEvents(fishermanId){
     if((c.weight||0) >= 10) add('ten_kg', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(c.hasKnownTime !== false && new Date(c.time).getHours() < 6) add('night_owl', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(c.moonPhase === 'Full Moon') add('full_moon', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(c.moonPhase === 'New Moon') add('new_moon_fish', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     const cDate = new Date(c.time);
-    if(cDate.getMonth() === 0 && cDate.getDate() === 1) add('new_years_bite', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
-    if(cDate.getMonth() === 11 && cDate.getDate() === 25) add('festive_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
-    if(cDate.getMonth() === 8 && cDate.getDate() === 24) add('heritage_day_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(isSAPublicHoliday(cDate)) add('public_holiday_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(isSolstice(cDate)) add('solstice_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(cDate.getMonth() === 1 && cDate.getDate() === 29) add('leap_day_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    if(cDate.getDate() === 13 && cDate.getDay() === 5) add('friday_13th_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(RARE_SPECIES.includes(c.type)) add('rare_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     const wf = weatherBadgeFlags(c.weather);
-    const weatherEvents = {windmaster:wf.wind, pressure_shift:wf.pressureShift, rainmaker:wf.rain, heatwave:wf.heat, frosty:wf.frost, stormchaser:wf.storm};
+    const weatherEvents = {windmaster:wf.wind, pressure_shift:wf.pressureShift, rainmaker:wf.rain, heatwave:wf.heat, frosty:wf.frost, stormchaser:wf.storm, bluebird_day:wf.clear, dead_calm:wf.calm};
     Object.keys(weatherEvents).forEach(k=>{
       if(weatherEvents[k]) add(k, c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     });
   });
+
+  // New Water — the entry (catch or blank) that introduced each distinct
+  // venue, fired every time rather than only at Explorer's 3rd-venue milestone
+  const seenVenuesForNewWater = new Set();
+  for(const c of allCatches){
+    if(!c.venueId || seenVenuesForNewWater.has(c.venueId)) continue;
+    seenVenuesForNewWater.add(c.venueId);
+    add('new_water', c.time, {species:c.type || null, weight:c.weight || null, catch_id:c.id, venue_name:venueOf(c)});
+  }
 
   // Mixed Bag — the catch that brought distinct species to 5
   const seenSpecies = new Set();
@@ -16126,16 +16283,71 @@ async function computeBadgeEvents(fishermanId){
     }
   });
 
+  // Venue Best — same idea, per venue instead of per species
+  const bestByVenue = {};
+  caught.forEach(c=>{
+    if(!c.venueId || !(c.weight > 0)) return;
+    if(bestByVenue[c.venueId] === undefined){ bestByVenue[c.venueId] = c.weight; }
+    else if(c.weight > bestByVenue[c.venueId]){
+      add('venue_best', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+      bestByVenue[c.venueId] = c.weight;
+    }
+  });
+
+  // Birthday Catch — only once the angler has set their birthday in Profile
+  if(person && person.birth_month && person.birth_day){
+    caught.forEach(c=>{
+      const d = new Date(c.time);
+      if((d.getMonth() + 1) === person.birth_month && d.getDate() === person.birth_day){
+        add('birthday_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+      }
+    });
+  }
+
   // Session and competition based — need the sessions/competitions list,
   // not just catches
   try{
-    const sessions = await sbGet('sessions?select=id,started_at,ended_at,venue_name&fisherman_id=eq.'+fishermanId+'&order=started_at.asc');
+    const sessions = await sbGet('sessions?select=id,started_at,ended_at,venue_name,venue_id&fisherman_id=eq.'+fishermanId+'&order=started_at.asc');
     const caughtSessionIds = new Set(caught.map(c=>c.sessionId).filter(Boolean));
     let sessionN = 0;
     sessions.forEach(s=>{
       sessionN++;
       if(sessionN === 10) add('ten_sessions', s.started_at, {venue_name:s.venue_name, session_id:s.id});
       if(s.ended_at && !caughtSessionIds.has(s.id)) add('first_blank', s.ended_at, {venue_name:s.venue_name, session_id:s.id});
+    });
+
+    // Home Water / Regular Haunt — the session that first completes 5 total
+    // (or 3 within 30 days) at one venue, fired once per qualifying venue
+    const sessionsByVenue = {};
+    sessions.forEach(s=>{
+      if(!s.venue_id) return;
+      (sessionsByVenue[s.venue_id] = sessionsByVenue[s.venue_id] || []).push(s);
+    });
+    Object.keys(sessionsByVenue).forEach(vid=>{
+      const list = sessionsByVenue[vid].slice().sort((a,b)=> new Date(a.started_at) - new Date(b.started_at));
+      if(list.length >= 5){
+        const s5 = list[4];
+        add('home_water', s5.started_at, {venue_name: s5.venue_name, session_id: s5.id});
+      }
+      for(let i=0; i+2<list.length; i++){
+        const span = new Date(list[i+2].started_at) - new Date(list[i].started_at);
+        if(span <= 30*86400000){
+          add('regular_haunt', list[i+2].started_at, {venue_name:list[i+2].venue_name, session_id:list[i+2].id});
+          break;
+        }
+      }
+    });
+
+    // Come Back Kid — the session right after two blank sessions in a row
+    let blankStreak = 0;
+    sessions.forEach(s=>{
+      const hadCatch = caughtSessionIds.has(s.id);
+      if(hadCatch){
+        if(blankStreak >= 2) add('come_back_kid', s.started_at, {venue_name:s.venue_name, session_id:s.id});
+        blankStreak = 0;
+      }else if(s.ended_at){
+        blankStreak++;
+      }
     });
   }catch(e){ console.error('session-based badge replay failed', e); }
 
@@ -18644,7 +18856,16 @@ const CABINET_WOOD = "repeating-linear-gradient(91deg, rgba(255,255,255,.035) 0p
 
 function openBadgeDetailFor(def, count, whenText, personId, isComp){
   document.getElementById('badge-detail-title').textContent = def.name + (count > 1 ? ' \u00d7' + count : '');
-  document.getElementById('badge-detail-img').src = badgeImageSrc(def.key)+'?v='+BADGE_ASSET_VERSION;
+  const detailImg = document.getElementById('badge-detail-img');
+  const detailFallback = document.getElementById('badge-detail-emoji-fallback');
+  detailImg.style.display = '';
+  detailFallback.style.display = 'none';
+  detailImg.onerror = ()=>{
+    detailImg.style.display = 'none';
+    detailFallback.textContent = def.emoji;
+    detailFallback.style.display = 'block';
+  };
+  detailImg.src = badgeImageSrc(def.key)+'?v='+BADGE_ASSET_VERSION;
   document.getElementById('badge-detail-desc').textContent = def.desc;
   document.getElementById('badge-detail-when').textContent =
     count > 1 ? whenText + ' \u00b7 earned ' + count + ' times'
@@ -18789,7 +19010,8 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
     let inner;
     if(e && e.locked){
       inner = '<div style="position:relative;width:' + px + 'px;margin:0 auto;"><img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="" '
-        + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;">'
+        + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;" '
+        + 'onerror="this.style.visibility=\'hidden\';">'
         + '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;">🔒</span></div>'
         + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
       cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-locked" data-badge-name="' + escapeHtml(b.name) + '" '
