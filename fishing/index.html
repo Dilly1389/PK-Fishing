@@ -7254,11 +7254,13 @@ async function renderHomeBeforeYouGo(){
       ? `<div class="pc-line">🎒 ${packedCount} of ${items.length} packed</div>`
       : '';
 
-    const [forecastHtml, recentActivity] = await Promise.all([
+    const [forecastHtml, recentActivity, kitRulesSummary] = await Promise.all([
       renderPlanForecastHtml(venue, plan),
-      venue ? loadVenueRecentActivity(plan.venue_id) : Promise.resolve(null)
+      venue ? loadVenueRecentActivity(plan.venue_id) : Promise.resolve(null),
+      loadVenueKitRulesSummary(plan.venue_id)
     ]);
     const recentActivityHtml = renderVenueRecentActivityHtml(recentActivity);
+    const kitTipsHtml = renderVenueKitTipsHtml(kitRulesSummary);
 
     el.style.display = 'block';
     el.innerHTML = `<section class="card">
@@ -7266,6 +7268,7 @@ async function renderHomeBeforeYouGo(){
         <div class="pc-line"><b>${escapeHtml(plan.venue_name)}</b> · ${whenLabel} (${escapeHtml(planDateRangeLabel(plan))})</div>
         ${packLine}
         ${recentActivityHtml}
+        ${kitTipsHtml}
         ${forecastHtml}
         <button type="button" class="mini-btn" id="home-before-you-go-open" style="margin-top:8px;">Open trip plan</button>
       </section>`;
@@ -12770,6 +12773,44 @@ const KIT_RULE_QUESTIONS = [
   {key:'cold_nights', label:'Do nights get cold here?'},
   {key:'permit_required', label:'Is a permit needed here?'}
 ];
+async function loadVenueKitRulesSummary(venueId){
+  if(!venueId) return [];
+  try{ return await sbRpc('venue_kit_rules_summary', {p_venue_id: venueId}) || []; }
+  catch(e){ console.error('loadVenueKitRulesSummary failed', e); return []; }
+}
+// The "tie the trip checklist to these answers" half of Maybes "Per-venue
+// kit list" - a plain-language heads-up in the Trip Planner, not a silent
+// auto-tick of checklist items (an angler's own packing choice shouldn't
+// get overridden by a community vote they can't see happening). A "no" on
+// cold nights/permit needed isn't worth a line - nothing to act on - but
+// bait boat policy matters either way, since it changes what you'd bring.
+const KIT_RULE_MIN_VOTES = 2;
+function renderVenueKitTipsHtml(summary){
+  const byKey = {};
+  summary.forEach(r=> byKey[r.question_key] = r);
+  const tips = [];
+  const bb = byKey.bait_boat;
+  if(bb){
+    const total = bb.yes_count + bb.no_count;
+    if(total >= KIT_RULE_MIN_VOTES && bb.yes_count !== bb.no_count){
+      tips.push(bb.yes_count > bb.no_count
+        ? 'Other anglers say bait boats are allowed here.'
+        : 'Other anglers say bait boats are not allowed here.');
+    }
+  }
+  const cold = byKey.cold_nights;
+  if(cold && cold.yes_count >= KIT_RULE_MIN_VOTES && cold.yes_count > cold.no_count){
+    tips.push('Other anglers say nights get cold here — worth packing a warm layer (see Clothing & comfort in your Kit checklist below).');
+  }
+  const permit = byKey.permit_required;
+  if(permit && permit.yes_count >= KIT_RULE_MIN_VOTES && permit.yes_count > permit.no_count){
+    tips.push('Other anglers say a permit is needed here — check before you go.');
+  }
+  if(!tips.length) return '';
+  return '<div class="profile-catch"><div class="pc-head">Good to know</div>'
+    + tips.map(t=> '<div class="pc-line muted">' + escapeHtml(t) + '</div>').join('') + '</div>';
+}
+
 async function renderSessionKitRuleQuestions(session){
   const wrap = document.getElementById('session-complete-kit-rules');
   if(!wrap) return;
@@ -13940,7 +13981,7 @@ async function openPlanDetail(planId){
   const venues = await loadMyVenues();
   const venue = venues.find(v=>v.id===plan.venue_id) || null;
 
-  const [recap, venueInsightRows, speciesInsightRows, baitTimeRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro] = await Promise.all([
+  const [recap, venueInsightRows, speciesInsightRows, baitTimeRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro, kitRulesSummary] = await Promise.all([
     loadVenueLastTrip(plan.venue_id),
     loadVenueBaitInsights(plan.venue_id),
     loadVenueSpeciesInsights(plan.venue_id),
@@ -13950,11 +13991,13 @@ async function openPlanDetail(planId){
     loadPlanTicks(plan.id),
     loadKitRows(plan.id),
     loadTripPlanShares(plan.id),
-    tripPlanIsPro(plan.id)
+    tripPlanIsPro(plan.id),
+    loadVenueKitRulesSummary(plan.venue_id)
   ]);
   const fishToExpectHtml = await renderFishToExpectHtml(venue, speciesInsightRows);
   const baitTimeHtml = renderVenueBaitTimeHtml(baitTimeRows);
   const recentActivityHtml = renderVenueRecentActivityHtml(recentActivity);
+  const kitTipsHtml = renderVenueKitTipsHtml(kitRulesSummary);
   const existingTicks = planTicks.ticks;
 
   const items = activeTackleItems();
@@ -14001,7 +14044,7 @@ async function openPlanDetail(planId){
         + '<div class="status" id="plan-detail-heading-status" style="margin-bottom:14px;"></div>'
       : '')
     + shareSectionHtml
-    + recentActivityHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + baitTimeHtml + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
+    + recentActivityHtml + kitTipsHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + baitTimeHtml + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
     // The Tackle box checklist and restock banner are the OWNER's own private
     // gear - a shared mate's own tackle box has nothing to do with this trip,
