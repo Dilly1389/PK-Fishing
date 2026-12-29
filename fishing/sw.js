@@ -1,6 +1,7 @@
-// PK Fishing service worker. Push notifications, plus map tiles only - the
-// app otherwise relies on live Supabase reads and intercepting requests here
-// would risk serving stale data instead, so nothing else is cached.
+// PK Fishing service worker. Push notifications, map tiles, and (as of this
+// version) the app shell itself - everything else still relies on live
+// Supabase reads, so intercepting those would risk serving stale data and
+// isn't done here.
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -16,7 +17,33 @@ function isMapTileRequest(url) {
   return MAP_TILE_HOSTS.some((h) => url.hostname === h || url.hostname.endsWith('.' + h));
 }
 
+// App shell: network-first, falling back to the last cached copy only when
+// the network request itself fails. This is deliberately NOT stale-while-
+// revalidate - with any connection at all, every load is a real fetch and
+// the cache is only ever overwritten with what the network just returned,
+// so there's no window where a connected user sees an old version. It only
+// matters the one time there's no connection to fetch with at all - without
+// this, opening the app fresh (not already running) with zero signal would
+// just fail outright, even though logging a catch already works offline
+// once the page is open.
+const SHELL_CACHE = 'pk-fishing-shell-v1';
+
 self.addEventListener('fetch', (event) => {
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response.ok) {
+            const copy = response.clone();
+            caches.open(SHELL_CACHE).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+    return;
+  }
+
   let url;
   try {
     url = new URL(event.request.url);

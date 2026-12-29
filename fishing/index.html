@@ -5451,10 +5451,11 @@ const OFFLINE_STORE = 'pending_catches';
 const OFFLINE_ROD_STORE = 'pending_rod_state';
 const OFFLINE_SESSION_STORE = 'pending_sessions';
 const OFFLINE_VENUE_STORE = 'pending_venues';
+const OFFLINE_KIT_STORE = 'pending_kit_items';
 
 function openOfflineDb(){
   return new Promise((resolve, reject)=>{
-    const req = indexedDB.open(OFFLINE_DB, 3);
+    const req = indexedDB.open(OFFLINE_DB, 4);
     req.onupgradeneeded = ()=>{
       const db = req.result;
       if(!db.objectStoreNames.contains(OFFLINE_STORE)){
@@ -5469,6 +5470,11 @@ function openOfflineDb(){
       }
       if(!db.objectStoreNames.contains(OFFLINE_VENUE_STORE)){
         db.createObjectStore(OFFLINE_VENUE_STORE, {keyPath: 'id'});
+      }
+      if(!db.objectStoreNames.contains(OFFLINE_KIT_STORE)){
+        // Keyed by plan+item so repeated ticks/qty/assign changes to the
+        // same item just overwrite the latest pending state, same as rod state
+        db.createObjectStore(OFFLINE_KIT_STORE, {keyPath: 'id'});
       }
     };
     req.onsuccess = ()=> resolve(req.result);
@@ -5499,6 +5505,36 @@ async function offlineGetAll(storeName){
       req.onerror = ()=> reject(req.error);
     });
   }catch(e){ console.error(e); return []; }
+}
+async function offlineGetOne(storeName, key){
+  try{
+    const db = await openOfflineDb();
+    return await new Promise((resolve, reject)=>{
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = ()=> resolve(req.result || null);
+      req.onerror = ()=> reject(req.error);
+    });
+  }catch(e){ console.error(e); return null; }
+}
+// Two different fields of the same kit item (tick packed, then set a qty,
+// then assign someone) can all get queued offline in the same session -
+// patch is layered onto whatever's already queued for that item first, and
+// only onto baseRow (the last-known server row, from planDetailCurrent.kitRows)
+// if nothing's queued yet, so a second offline edit never wipes out the first.
+async function queueKitItemOffline(planId, itemKey, category, baseRow, patch){
+  const key = planId + '|' + itemKey;
+  const queued = await offlineGetOne(OFFLINE_KIT_STORE, key);
+  const base = queued ? queued.record : {
+    trip_plan_id: planId, item_key: itemKey, category,
+    ticked: baseRow ? !!baseRow.ticked : false,
+    needed: baseRow ? baseRow.needed !== false : true,
+    label: baseRow ? (baseRow.label || null) : null,
+    assigned_user_id: baseRow ? (baseRow.assigned_user_id || null) : null,
+    quantity_packed: baseRow ? (baseRow.quantity_packed || null) : null
+  };
+  const record = Object.assign({}, base, patch);
+  await offlinePut(OFFLINE_KIT_STORE, {id: key, record, queuedAt: Date.now()});
 }
 async function offlineDelete(storeName, key){
   try{
@@ -5633,7 +5669,8 @@ async function syncPendingCatches(){
   const pendingRods = await getPendingRodStates();
   const pendingVenues = await offlineGetAll(OFFLINE_VENUE_STORE);
   const pendingSessions = await offlineGetAll(OFFLINE_SESSION_STORE);
-  if(pending.length === 0 && pendingRods.length === 0 && pendingVenues.length === 0 && pendingSessions.length === 0){
+  const pendingKitItems = await offlineGetAll(OFFLINE_KIT_STORE);
+  if(pending.length === 0 && pendingRods.length === 0 && pendingVenues.length === 0 && pendingSessions.length === 0 && pendingKitItems.length === 0){
     updateOfflineBanner();
     return;
   }
@@ -5654,6 +5691,13 @@ async function syncPendingCatches(){
       await offlineDelete(OFFLINE_SESSION_STORE, item.id);
       synced++;
     }catch(e){ console.error('Sync failed for session', item.id, e); }
+  }
+  for(const item of pendingKitItems){
+    try{
+      await sbUpsert('trip_plan_kit_items', item.record, 'trip_plan_id,item_key');
+      await offlineDelete(OFFLINE_KIT_STORE, item.id);
+      synced++;
+    }catch(e){ console.error('Sync failed for kit item', item.id, e); }
   }
 
   for(const item of pending){
@@ -5687,6 +5731,9 @@ async function syncPendingCatches(){
     currentPerson = await loadPerson(currentPersonId);
     renderAll();
   }
+  // If a trip plan happens to be open when kit items finish syncing, refresh
+  // it too - otherwise it keeps showing the pre-sync state until closed and reopened.
+  if(pendingKitItems.length && planDetailCurrent) refreshKitSection();
 }
 
 async function updateOfflineBanner(){
@@ -5696,11 +5743,13 @@ async function updateOfflineBanner(){
   const pendingRods = await getPendingRodStates();
   const pendingSessions = await offlineGetAll(OFFLINE_SESSION_STORE);
   const pendingVenues = await offlineGetAll(OFFLINE_VENUE_STORE);
-  const total = pending.length + pendingRods.length + pendingSessions.length + pendingVenues.length;
+  const pendingKitItems = await offlineGetAll(OFFLINE_KIT_STORE);
+  const total = pending.length + pendingRods.length + pendingSessions.length + pendingVenues.length + pendingKitItems.length;
   const parts = [];
   if(pending.length) parts.push(`${pending.length} catch${pending.length===1?'':'es'}`);
   if(pendingSessions.length) parts.push('session');
   if(pendingRods.length) parts.push('timer state');
+  if(pendingKitItems.length) parts.push(`${pendingKitItems.length} kit item${pendingKitItems.length===1?'':'s'}`);
   const label = parts.length ? parts.join(' + ') : 'changes';
   if(!navigator.onLine){
     banner.style.display = 'block';
@@ -13738,12 +13787,19 @@ async function loadKitRows(planId){
 // the existing needed flag forward (defaulting true for an untouched item),
 // same reasoning as setKitItemAssignment/setKitItemPackedQuantity below, or
 // ticking packed on an untouched item would silently read as "not needed".
-async function setKitTick(planId, itemKey, category, ticked, label){
-  try{
-    const existing = await sbGet('trip_plan_kit_items?select=needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
-    const needed = existing[0] ? existing[0].needed !== false : true;
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, label: label || null}, 'trip_plan_id,item_key');
-  }catch(e){ console.error('setKitTick failed', e); }
+// existingRow is whatever planDetailCurrent.kitRows already has for this
+// item (or undefined for an untouched one) - the caller already has it
+// loaded, so this never needs its own read-before-write round trip. That
+// also means it degrades to the offline queue below with nothing extra to
+// fetch: ticking packed at the water with no signal just queues the write.
+async function setKitTick(planId, itemKey, category, ticked, label, existingRow){
+  const needed = existingRow ? existingRow.needed !== false : true;
+  const payload = {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, label: label || null};
+  if(navigator.onLine){
+    try{ await sbUpsert('trip_plan_kit_items', payload, 'trip_plan_id,item_key'); return; }
+    catch(e){ console.error('setKitTick failed', e); }
+  }
+  await queueKitItemOffline(planId, itemKey, category, existingRow, {ticked, label: label || null});
 }
 
 // A brand-new item (added by the owner, or suggested by a mate) is needed
@@ -13768,24 +13824,28 @@ async function approveKitSuggestion(planId, itemKey){
   catch(e){ console.error('approveKitSuggestion failed', e); }
 }
 
-async function setKitItemAssignment(planId, itemKey, category, userId){
-  try{
-    const existing = await sbGet('trip_plan_kit_items?select=ticked,needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
-    const ticked = existing[0] ? !!existing[0].ticked : false;
-    const needed = existing[0] ? existing[0].needed !== false : true;
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, assigned_user_id: userId || null}, 'trip_plan_id,item_key');
-  }catch(e){ console.error('setKitItemAssignment failed', e); }
+async function setKitItemAssignment(planId, itemKey, category, userId, existingRow){
+  const ticked = existingRow ? !!existingRow.ticked : false;
+  const needed = existingRow ? existingRow.needed !== false : true;
+  const payload = {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, assigned_user_id: userId || null};
+  if(navigator.onLine){
+    try{ await sbUpsert('trip_plan_kit_items', payload, 'trip_plan_id,item_key'); return; }
+    catch(e){ console.error('setKitItemAssignment failed', e); }
+  }
+  await queueKitItemOffline(planId, itemKey, category, existingRow, {assigned_user_id: userId || null});
 }
 
 // How many were actually packed - set by whoever ticks the item, separate
 // from the planned "qty needed" the owner sets in Edit checklist.
-async function setKitItemPackedQuantity(planId, itemKey, category, quantityPacked){
-  try{
-    const existing = await sbGet('trip_plan_kit_items?select=ticked,needed&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
-    const ticked = existing[0] ? !!existing[0].ticked : false;
-    const needed = existing[0] ? existing[0].needed !== false : true;
-    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, quantity_packed: quantityPacked || null}, 'trip_plan_id,item_key');
-  }catch(e){ console.error('setKitItemPackedQuantity failed', e); }
+async function setKitItemPackedQuantity(planId, itemKey, category, quantityPacked, existingRow){
+  const ticked = existingRow ? !!existingRow.ticked : false;
+  const needed = existingRow ? existingRow.needed !== false : true;
+  const payload = {trip_plan_id: planId, item_key: itemKey, category, ticked, needed, quantity_packed: quantityPacked || null};
+  if(navigator.onLine){
+    try{ await sbUpsert('trip_plan_kit_items', payload, 'trip_plan_id,item_key'); return; }
+    catch(e){ console.error('setKitItemPackedQuantity failed', e); }
+  }
+  await queueKitItemOffline(planId, itemKey, category, existingRow, {quantity_packed: quantityPacked || null});
 }
 
 // Edit checklist is a batch: every needed-checkbox/qty-needed pair on screen
@@ -14056,7 +14116,8 @@ function wireKitSectionEvents(){
     // lives in KIT_CATEGORIES, never in the row, so it never gets written here -
     // otherwise ticking a default would make it look like a custom item too.
     cb.addEventListener('change', ()=>{
-      setKitTick(planId, cb.dataset.itemKey, cb.dataset.category, cb.checked, cb.dataset.label || null);
+      const existingRow = planDetailCurrent.kitRows.find(r=> r.item_key === cb.dataset.itemKey);
+      setKitTick(planId, cb.dataset.itemKey, cb.dataset.category, cb.checked, cb.dataset.label || null, existingRow);
       touchLocalKitRow(cb.dataset.itemKey, cb.dataset.category, {ticked: cb.checked});
       renderResponsibilityList();
     });
@@ -14064,14 +14125,16 @@ function wireKitSectionEvents(){
   kitBody.querySelectorAll('.plan-kit-qty-packed').forEach(inp=>{
     inp.addEventListener('change', ()=>{
       const qty = inp.value.trim();
-      setKitItemPackedQuantity(planId, inp.dataset.itemKey, inp.dataset.category, qty);
+      const existingRow = planDetailCurrent.kitRows.find(r=> r.item_key === inp.dataset.itemKey);
+      setKitItemPackedQuantity(planId, inp.dataset.itemKey, inp.dataset.category, qty, existingRow);
       touchLocalKitRow(inp.dataset.itemKey, inp.dataset.category, {quantity_packed: qty || null});
     });
   });
   kitBody.querySelectorAll('.plan-kit-assign').forEach(sel=>{
     sel.addEventListener('change', ()=>{
       const [cat] = sel.dataset.itemKey.split(':');
-      setKitItemAssignment(planId, sel.dataset.itemKey, cat, sel.value);
+      const existingRow = planDetailCurrent.kitRows.find(r=> r.item_key === sel.dataset.itemKey);
+      setKitItemAssignment(planId, sel.dataset.itemKey, cat, sel.value, existingRow);
       touchLocalKitRow(sel.dataset.itemKey, cat, {assigned_user_id: sel.value || null});
       renderResponsibilityList();
       if(sel.value) notifyPlanKitAssignment(planId, sel.dataset.itemKey);
@@ -17969,7 +18032,7 @@ document.getElementById('delete-account-final-btn').addEventListener('click', as
     // Clear anything held locally too
     try{
       const db = await openOfflineDb();
-      [OFFLINE_STORE, OFFLINE_ROD_STORE, OFFLINE_SESSION_STORE, OFFLINE_VENUE_STORE].forEach(storeName=>{
+      [OFFLINE_STORE, OFFLINE_ROD_STORE, OFFLINE_SESSION_STORE, OFFLINE_VENUE_STORE, OFFLINE_KIT_STORE].forEach(storeName=>{
         const tx = db.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).clear();
       });
