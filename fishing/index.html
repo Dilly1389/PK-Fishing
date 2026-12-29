@@ -9302,6 +9302,22 @@ async function loadVenueRecentActivity(venueId){
     return (rows && rows[0]) || null;
   }catch(e){ console.error('loadVenueRecentActivity failed', e); return null; }
 }
+// A venue's own written tips (swim photo + pins, Local Knowledge), shown
+// read-only in the trip plan itself - previously only reachable via Edit
+// Venue, nowhere in Trip Planner showed them even to the owner. Works
+// identically for an approved shared viewer, whose `venue` object came
+// from get_shared_venue_details instead of their own venues table (never
+// has coordinates either way, so this never touches the map/forecast).
+function renderVenueNotesHtml(venue){
+  if(!venue || (!venue.swim_photo && !venue.local_knowledge)) return '';
+  let pins = [];
+  try{ pins = venue.swim_photo_pins ? JSON.parse(venue.swim_photo_pins) : []; }catch(e){}
+  const pinsHtml = pins.map(p=> '<span style="position:absolute;left:' + p.x + '%;top:' + p.y + '%;transform:translate(-50%,-50%);background:var(--dam);color:#fff;border-radius:10px;padding:1px 6px;font-size:10px;white-space:nowrap;">' + escapeHtml(p.label) + '</span>').join('');
+  return '<section class="card" style="margin-bottom:14px;"><p class="sub-heading" style="margin-top:0;">Venue notes</p>'
+    + (venue.swim_photo ? '<div style="position:relative;margin-bottom:8px;"><img src="' + escapeHtml(venue.swim_photo) + '" alt="Swim photo" style="width:100%;border-radius:10px;display:block;">' + pinsHtml + '</div>' : '')
+    + (venue.local_knowledge ? '<p class="pc-line">' + escapeHtml(venue.local_knowledge) + '</p>' : '')
+    + '</section>';
+}
 function renderVenueRecentActivityHtml(row){
   if(!row) return '';
   const rate = row.casts ? Math.round(row.fish / row.casts * 100) : 0;
@@ -13988,7 +14004,17 @@ async function openPlanDetail(planId){
   tackleInUseIds = new Set([...shared].filter(([, v])=> v === true).map(([k])=> k));
 
   const venues = await loadMyVenues();
-  const venue = venues.find(v=>v.id===plan.venue_id) || null;
+  let venue = venues.find(v=>v.id===plan.venue_id) || null;
+  // Not my own venue (I'm a shared, non-owner viewer) - the RPC hands back
+  // only the safe written-tip fields for a venue I've been invited onto a
+  // trip for, never coordinates, so hasCoords below stays false for me and
+  // the map/forecast stay exactly as private as they always were.
+  if(!venue && plan.venue_id){
+    try{
+      const rows = await sbRpc('get_shared_venue_details', {p_venue_id: plan.venue_id});
+      if(rows && rows[0] && rows[0].name != null) venue = Object.assign({id: plan.venue_id}, rows[0]);
+    }catch(e){ console.error('get_shared_venue_details failed', e); }
+  }
 
   const [recap, venueInsightRows, speciesInsightRows, baitTimeRows, recentActivity, forecastHtml, planTicks, kitRows, shareRows, ownerIsPro, kitRulesSummary] = await Promise.all([
     loadVenueLastTrip(plan.venue_id),
@@ -14053,6 +14079,7 @@ async function openPlanDetail(planId){
         + '<div class="status" id="plan-detail-heading-status" style="margin-bottom:14px;"></div>'
       : '')
     + shareSectionHtml
+    + renderVenueNotesHtml(venue)
     + recentActivityHtml + kitTipsHtml + renderPlanRecapHtml(recap) + renderVenueInsightsHtml(venueInsightRows) + baitTimeHtml + fishToExpectHtml + '<div id="plan-detail-forecast">' + forecastHtml + '</div>'
     + renderResponsibilityHtml(assignable)
     // The Tackle box checklist and restock banner are the OWNER's own private
@@ -20873,7 +20900,7 @@ function renderPrivacy(){
 
     <section class="card">
       <p class="sub-heading">4. Who can see what</p>
-      <p class="pc-line"><b>Private to you:</b> your venue locations and map pins, the GPS coordinates of your catches, your Local Knowledge notes, and your Session Logs. These are never shown to other users, and there is no public map of fishing spots.</p>
+      <p class="pc-line"><b>Private to you:</b> your venue locations and map pins, the GPS coordinates of your catches, your Local Knowledge notes, and your Session Logs. These are never shown to other users, and there is no public map of fishing spots. The one exception: if you share a trip plan and a mate approves the invite, they can see that venue's swim photo and Local Knowledge notes — never its coordinates — since they're going with you.</p>
       <p class="pc-line"><b>Visible to anglers who follow you:</b> your catches, photographs, species, weights, badges, Reel Records, and your display name and profile picture. This is the default for every account. If you don't want to be seen, you can turn this off yourself in Personal Preferences → Privacy: "Don't show my catches in the Feed" removes your catches from the Feed everywhere, including your own view of it, and "Hide me when other anglers search by name" stops you appearing in a name search (you can still be found by searching your exact email).</p>
       <p class="pc-line"><b>Visible to competition participants:</b> catches you tag to a competition appear in that competition's standings. If you share a spectator link, anyone holding that link can view those standings without signing in.</p>
       <p class="pc-line"><b>Angler page:</b> a separate, optional public page showing your display name, personal bests, the names of venues you've fished (never coordinates), and a photo album grouped by year. It is <b>off by default</b> and must be switched on by you in Personal Preferences → Privacy before it exists at all. Once on, each of the three sections (personal bests, venues, photos) can be turned off individually. Unlike everything else in this policy, this page is reachable by anyone with its link, with no PK Fishing account and no sign-in required.</p>
