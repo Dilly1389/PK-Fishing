@@ -2531,13 +2531,16 @@
     <h3 style="margin-top:0;">Session complete</h3>
     <div id="session-complete-body" style="text-align:left;"></div>
     <div style="margin-top:10px;text-align:left;">
-      <label class="pc-line muted" style="display:block;margin-bottom:2px;">Rate this session (private, just for your own Insights)</label>
-      <div class="rating-stars" id="session-complete-rating-stars" role="group" aria-label="Rate this session, 1 to 5 stars">
-        <button type="button" data-rating="1" aria-label="1 star">★</button>
-        <button type="button" data-rating="2" aria-label="2 stars">★</button>
-        <button type="button" data-rating="3" aria-label="3 stars">★</button>
-        <button type="button" data-rating="4" aria-label="4 stars">★</button>
-        <button type="button" data-rating="5" aria-label="5 stars">★</button>
+      <label class="pc-line muted" style="display:block;margin-bottom:2px;">Rate this session (private, just for your own Insights) — saves instantly, no need to confirm</label>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <div class="rating-stars" id="session-complete-rating-stars" role="group" aria-label="Rate this session, 1 to 5 stars">
+          <button type="button" data-rating="1" aria-label="1 star">★</button>
+          <button type="button" data-rating="2" aria-label="2 stars">★</button>
+          <button type="button" data-rating="3" aria-label="3 stars">★</button>
+          <button type="button" data-rating="4" aria-label="4 stars">★</button>
+          <button type="button" data-rating="5" aria-label="5 stars">★</button>
+        </div>
+        <span class="pc-line muted" id="session-complete-rating-saved" style="opacity:0;transition:opacity .3s;">Saved</span>
       </div>
     </div>
     <div id="session-complete-kit-rules" style="margin-top:12px;display:none;"></div>
@@ -12757,8 +12760,14 @@ document.getElementById('session-complete-rating-stars').addEventListener('click
   const rating = parseInt(btn.dataset.rating, 10);
   paintSessionRatingStars(rating);
   sessionCompleteData.session.rating = rating;
-  try{ await sbPatch('sessions', 'id=eq.'+sessionCompleteData.session.id, {rating}); }
-  catch(e2){ console.error('saving session rating failed', e2); }
+  const savedEl = document.getElementById('session-complete-rating-saved');
+  try{
+    await sbPatch('sessions', 'id=eq.'+sessionCompleteData.session.id, {rating});
+    if(savedEl){
+      savedEl.style.opacity = '1';
+      setTimeout(()=>{ savedEl.style.opacity = '0'; }, 1400);
+    }
+  }catch(e2){ console.error('saving session rating failed', e2); }
 });
 
 // Maybes "Per-venue kit list" - the venue-rules half of it, scoped down to
