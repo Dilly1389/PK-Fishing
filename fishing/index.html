@@ -3573,8 +3573,8 @@ const BADGE_DEFS = [
    count: s=> s.heatCatchCount},
   {key:'frosty',         emoji:'❄️', name:'Frosty',            desc:'Caught a fish when it was 2°C or colder',
    count: s=> s.frostCatchCount},
-  {key:'stormchaser',    emoji:'⛈️', name:'Stormchaser',       desc:'Caught a fish in a storm: wind of 20 km/h or more, rain and low pressure (under 1000 hPa), all at once',
-   count: s=> s.stormCatchCount},
+  {key:'foul_weather',   emoji:'🌧️', name:'Foul Weather',      desc:'Caught a fish in rough weather: wind of 20 km/h or more, rain and low pressure (under 1000 hPa), all at once',
+   count: s=> s.foulWeatherCatchCount},
   {key:'new_moon_fish',  emoji:'🌑', name:'New Moon Fish',     desc:'Caught a fish on a new moon',
    count: s=> s.newMoonCatchCount},
   {key:'bluebird_day',   emoji:'🌤️', name:'Bluebird Day',      desc:'Caught a fish under clear skies (10% cloud cover or less)',
@@ -3607,7 +3607,7 @@ const BADGE_CABINET_ORDER = [
   'five_species','grand_slam','rare_catch',
   'first_blank','ten_sessions','three_venues','home_water','venue_best','new_water','regular_haunt','come_back_kid',
   'night_owl','competitor',
-  'windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','full_moon','new_moon_fish','bluebird_day','dead_calm',
+  'windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','full_moon','new_moon_fish','bluebird_day','dead_calm',
   'public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'
 ];
 function cabinetOrderedBadgeDefs(){
@@ -7630,7 +7630,7 @@ function refreshCompetitionForm(){
     if(!pro) cb.checked = false;
   });
 }
-const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','stormchaser','night_owl','full_moon','grand_slam','rare_catch','new_moon_fish','bluebird_day','dead_calm','public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'];
+const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','night_owl','full_moon','grand_slam','rare_catch','new_moon_fish','bluebird_day','dead_calm','public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'];
 function isMyFishermanId(id){
   const mine = (session && session.user) ? people.find(p=>p.user_id===session.user.id) : null;
   return !!(mine && id && mine.id === id);
@@ -16298,7 +16298,7 @@ async function computeBadgeStats(fishermanId){
     recordSpeciesCaught: 0,
     beatenOwnPbCount: 0,
     windCatchCount: 0, pressureShiftCatchCount: 0, rainCatchCount: 0,
-    heatCatchCount: 0, frostCatchCount: 0, stormCatchCount: 0,
+    heatCatchCount: 0, frostCatchCount: 0, foulWeatherCatchCount: 0,
     deadCalmCatchCount: 0, bluebirdCatchCount: 0
   };
   caught.forEach(c=>{
@@ -16308,7 +16308,7 @@ async function computeBadgeStats(fishermanId){
     if(f.rain) stats.rainCatchCount++;
     if(f.heat) stats.heatCatchCount++;
     if(f.frost) stats.frostCatchCount++;
-    if(f.storm) stats.stormCatchCount++;
+    if(f.storm) stats.foulWeatherCatchCount++;
   });
   caughtSinceLaunch.forEach(c=>{
     const f = weatherBadgeFlags(c.weather);
@@ -16450,7 +16450,7 @@ async function computeBadgeEvents(fishermanId){
     if(c.moonPhase === 'Full Moon') add('full_moon', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(RARE_SPECIES.includes(c.type)) add('rare_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     const wf = weatherBadgeFlags(c.weather);
-    const weatherEvents = {windmaster:wf.wind, pressure_shift:wf.pressureShift, rainmaker:wf.rain, heatwave:wf.heat, frosty:wf.frost, stormchaser:wf.storm};
+    const weatherEvents = {windmaster:wf.wind, pressure_shift:wf.pressureShift, rainmaker:wf.rain, heatwave:wf.heat, frosty:wf.frost, foul_weather:wf.storm};
     Object.keys(weatherEvents).forEach(k=>{
       if(weatherEvents[k]) add(k, c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     });
