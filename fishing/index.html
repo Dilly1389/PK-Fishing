@@ -13904,7 +13904,13 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
   const byKey = new Map(kitRows.map(r=>[r.item_key, r]));
   const manager = renderKitCategoryManagerHtml(isOwner);
   const suggestions = renderKitSuggestionsHtml(kitRows, isOwner);
-  const editToggle = !isOwner ? '' : (kitEditMode
+  // Edit checklist (reshaping what's needed, not just packing it) is open to
+  // the owner or to a mate who's Pro on their own account - a free mate
+  // still only gets to suggest. The server-side trigger
+  // enforce_kit_item_mate_permissions is the real gate; this just decides
+  // what the UI offers.
+  const canEdit = isOwner || isPro();
+  const editToggle = !canEdit ? '' : (kitEditMode
     ? '<div class="pc-line" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'
         + '<button type="button" class="mini-btn plan-kit-edit-save">💾 Save changes</button>'
         + '<button type="button" class="mini-btn plan-kit-edit-cancel">Cancel</button>'
@@ -13941,7 +13947,7 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
     );
     const items = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label));
     let rows, addBtn;
-    if(kitEditMode && isOwner){
+    if(kitEditMode && canEdit){
       // Shows every item, needed or not, so a previously-excluded one can be
       // brought back - a "qty packed" or assignment control has no place
       // here, those belong to the real packing list below.
@@ -13971,10 +13977,10 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
           + '</div></label>'
       ).join('');
       // Structurally changing the list (what's needed, adding/removing
-      // items) now lives behind Edit checklist above, owner-only - a shared
-      // mate ticks packed/assigns/suggests here, but doesn't reshape the
-      // list out from under the owner.
-      addBtn = (!isOwner && ownerIsPro)
+      // items) now lives behind Edit checklist above, open to the owner or
+      // a Pro mate - a free mate ticks packed/assigns here, and can suggest
+      // a new item instead of reshaping the list directly.
+      addBtn = (!canEdit && ownerIsPro)
         ? '<button type="button" class="mini-btn plan-kit-suggest" data-category="' + escapeHtml(cat.key) + '" style="margin-top:4px;">+ Suggest an item</button>'
         : '';
     }
