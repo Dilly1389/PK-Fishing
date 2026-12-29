@@ -6999,7 +6999,7 @@ document.getElementById('sign-out-btn').addEventListener('click', async ()=>{
 // ---------- Data layer (backed by Supabase) ----------
 async function loadPeople(){
   try{
-    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,angler_page_enabled,angler_page_show_pbs,angler_page_show_venues,angler_page_show_photos,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo&order=name.asc');
+    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,angler_page_enabled,angler_page_show_pbs,angler_page_show_venues,angler_page_show_photos,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo,kit_custom_categories,kit_hidden_categories&order=name.asc');
     clearDbError();
     // Keep a local copy so the app still knows who everyone is when offline
     try{ localStorage.setItem('pk_fishing_people_cache', JSON.stringify(people)); }catch(e){}
@@ -13427,6 +13427,21 @@ const KIT_CATEGORIES = [
   ]}
 ];
 
+// Pro users can hide a built-in category entirely, or add their own -
+// stored per-account (fishermen.kit_hidden_categories/kit_custom_categories),
+// same as the rest of Personal Preferences, so it applies to every trip,
+// not just one plan. Always the signed-in VIEWER's own categories, same as
+// the tackle checklist already works for a shared viewer - the checklist is
+// personal gear-for-the-trip, not something that belongs to the plan owner.
+function effectiveKitCategories(){
+  const me = people.find(p=> p.user_id === session.user.id);
+  const hidden = new Set((me && me.kit_hidden_categories) || []);
+  const custom = (me && me.kit_custom_categories) || [];
+  const builtins = KIT_CATEGORIES.filter(c=> !hidden.has(c.key));
+  const customCats = custom.map(c=> ({key: c.key, label: c.label, multiDayOnly: !!c.multiDayOnly, items: [], isCustom: true}));
+  return builtins.concat(customCats);
+}
+
 async function loadKitRows(planId){
   try{
     return await sbGet('trip_plan_kit_items?select=*&trip_plan_id=eq.'+planId);
@@ -13519,9 +13534,32 @@ function tripIcsText(plan){
   ].join('\r\n');
 }
 
+function renderKitCategoryManagerHtml(isOwner){
+  if(!isOwner) return '';
+  if(!isPro()) return '<button type="button" class="mini-btn plan-kit-categories-upgrade" style="margin-bottom:8px;">⚙️ Customize categories (Pro)</button>';
+  const me = people.find(p=> p.user_id === session.user.id);
+  const hidden = new Set((me && me.kit_hidden_categories) || []);
+  const custom = (me && me.kit_custom_categories) || [];
+  const builtinRows = KIT_CATEGORIES.map(cat=>
+    '<label class="check-row"><input type="checkbox" class="plan-kit-cat-toggle" data-category="' + escapeHtml(cat.key) + '"' + (hidden.has(cat.key) ? '' : ' checked') + '> ' + escapeHtml(cat.label) + '</label>'
+  ).join('');
+  const customRows = custom.map(c=>
+    '<div class="pc-line" style="display:flex;align-items:center;gap:8px;">' + escapeHtml(c.label) + (c.multiDayOnly ? ' <span class="muted">(multi-day only)</span>' : '')
+      + '<button type="button" class="mini-btn danger plan-kit-cat-remove" data-key="' + escapeHtml(c.key) + '" style="padding:2px 8px;">Remove</button></div>'
+  ).join('');
+  return '<details class="ins-group" data-plan-group="kit-categories" style="margin-bottom:8px;"><summary><span class="ins-group-title">⚙️ Customize categories</span></summary>'
+    + '<div class="ins-group-body">'
+    + '<p class="pc-line muted">Hide a built-in category you never use, or add your own.</p>'
+    + builtinRows
+    + (customRows ? '<p class="sub-heading" style="margin-top:10px;">Your categories</p>' + customRows : '')
+    + '<button type="button" class="mini-btn plan-kit-cat-add" style="margin-top:8px;">+ Add category</button>'
+    + '</div></details>';
+}
+
 function renderKitSectionsHtml(plan, kitRows, isOwner, assignable){
   const byKey = new Map(kitRows.map(r=>[r.item_key, r]));
-  return KIT_CATEGORIES.filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
+  const manager = renderKitCategoryManagerHtml(isOwner);
+  return manager + effectiveKitCategories().filter(cat=> !cat.multiDayOnly || isMultiDay(plan)).slice().sort((a,b)=> a.label.localeCompare(b.label)).map(cat=>{
     // Built-in and custom items merged into one alphabetical list, rather
     // than built-ins always first - a custom item you actually need to pack
     // shouldn't be buried below ones you don't.
@@ -13588,7 +13626,7 @@ function wireKitSectionEvents(){
   });
   kitBody.querySelectorAll('.plan-kit-add').forEach(btn=>{
     btn.addEventListener('click', async ()=>{
-      const cat = KIT_CATEGORIES.find(c=>c.key===btn.dataset.category);
+      const cat = effectiveKitCategories().find(c=>c.key===btn.dataset.category);
       const label = (prompt('Add an item to ' + (cat ? cat.label : 'this list') + ':') || '').trim();
       if(!label) return;
       const itemKey = btn.dataset.category + ':custom:' + uid();
@@ -13605,6 +13643,46 @@ function wireKitSectionEvents(){
       await refreshKitSection();
     });
   });
+  kitBody.querySelectorAll('.plan-kit-categories-upgrade').forEach(btn=>{
+    btn.addEventListener('click', ()=> openUpgrade('Customizing checklist categories is a Pro feature.'));
+  });
+  kitBody.querySelectorAll('.plan-kit-cat-toggle').forEach(cb=>{
+    cb.addEventListener('change', async ()=>{
+      const me = people.find(p=> p.user_id === session.user.id);
+      const hidden = new Set((me && me.kit_hidden_categories) || []);
+      if(cb.checked) hidden.delete(cb.dataset.category); else hidden.add(cb.dataset.category);
+      await saveKitCategoryPrefs({kit_hidden_categories: [...hidden]});
+      await refreshKitSection();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-cat-add').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      const label = (prompt('New category name:') || '').trim();
+      if(!label) return;
+      const multiDayOnly = confirm('Only show this category on multi-day trips? Cancel shows it on every trip.');
+      const me = people.find(p=> p.user_id === session.user.id);
+      const custom = ((me && me.kit_custom_categories) || []).slice();
+      custom.push({key: 'custom_' + uid(), label, multiDayOnly});
+      await saveKitCategoryPrefs({kit_custom_categories: custom});
+      await refreshKitSection();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-cat-remove').forEach(btn=>{
+    btn.addEventListener('click', async ()=>{
+      if(!confirm('Remove this category? Items already added under it stay saved on past trips, just hidden from view.')) return;
+      const me = people.find(p=> p.user_id === session.user.id);
+      const custom = ((me && me.kit_custom_categories) || []).filter(c=> c.key !== btn.dataset.key);
+      await saveKitCategoryPrefs({kit_custom_categories: custom});
+      await refreshKitSection();
+    });
+  });
+}
+async function saveKitCategoryPrefs(patch){
+  const me = people.find(p=> p.user_id === session.user.id);
+  if(!me) return;
+  Object.assign(me, patch);
+  try{ await sbPatch('fishermen', 'id=eq.'+me.id, patch); }
+  catch(e){ console.error('saveKitCategoryPrefs failed', e); }
 }
 
 async function refreshKitSection(){
