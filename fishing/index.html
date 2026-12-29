@@ -13645,6 +13645,17 @@ async function setKitItemAssignment(planId, itemKey, category, userId){
   }catch(e){ console.error('setKitItemAssignment failed', e); }
 }
 
+async function setKitItemQuantity(planId, itemKey, category, quantity){
+  try{
+    // Same "carry the existing ticked state forward" reasoning as
+    // setKitItemAssignment above - entering a quantity on an untouched
+    // built-in item shouldn't silently un-tick it.
+    const existing = await sbGet('trip_plan_kit_items?select=ticked&trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey));
+    const ticked = existing[0] ? existing[0].ticked : true;
+    await sbUpsert('trip_plan_kit_items', {trip_plan_id: planId, item_key: itemKey, category, ticked, quantity: quantity || null}, 'trip_plan_id,item_key');
+  }catch(e){ console.error('setKitItemQuantity failed', e); }
+}
+
 async function deleteKitItem(planId, itemKey){
   try{ await sbDelete('trip_plan_kit_items', 'trip_plan_id=eq.'+planId+'&item_key=eq.'+encodeURIComponent(itemKey)); }
   catch(e){ console.error('deleteKitItem failed', e); }
@@ -13771,15 +13782,16 @@ function renderKitSectionsHtml(plan, kitRows, isOwner, assignable, ownerIsPro){
     const builtIn = cat.items.map(it=>{
       const fullKey = cat.key + ':' + it.key;
       const row = byKey.get(fullKey);
-      return {key: fullKey, label: it.label, checked: row ? row.ticked : true, assignedTo: row ? row.assigned_user_id : null, custom: false};
+      return {key: fullKey, label: it.label, checked: row ? row.ticked : true, assignedTo: row ? row.assigned_user_id : null, quantity: row ? row.quantity : '', custom: false};
     });
     const custom = kitRows.filter(r=> r.category === cat.key && r.label && r.item_status !== 'suggested').map(r=>
-      ({key: r.item_key, label: r.label, checked: r.ticked, assignedTo: r.assigned_user_id, custom: true})
+      ({key: r.item_key, label: r.label, checked: r.ticked, assignedTo: r.assigned_user_id, quantity: r.quantity, custom: true})
     );
     const rows = builtIn.concat(custom).sort((a,b)=> a.label.localeCompare(b.label)).map(r=>
       '<label class="plan-item-row" style="display:flex;align-items:center;gap:8px;padding:6px 0;">'
         + '<input type="checkbox" class="plan-kit-check" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '"' + (r.custom ? ' data-label="' + escapeHtml(r.label) + '"' : '') + (r.checked ? ' checked' : '') + '>'
-        + '<span>' + escapeHtml(r.label) + '</span>'
+        + '<span style="flex:1;">' + escapeHtml(r.label) + '</span>'
+        + '<input type="text" class="plan-kit-qty" data-item-key="' + escapeHtml(r.key) + '" data-category="' + escapeHtml(cat.key) + '" placeholder="qty" maxlength="20" value="' + escapeHtml(r.quantity || '') + '" style="width:60px;flex-shrink:0;" autocomplete="off" role="presentation" data-form-type="other">'
         + planAssignSelectHtml('plan-kit-assign', 'item-key', r.key, r.assignedTo, assignable)
         + (r.custom && isOwner ? '<button type="button" class="mini-btn plan-kit-remove" data-item-key="' + escapeHtml(r.key) + '" style="margin-left:8px;padding:2px 8px;">Remove</button>' : '') + '</label>'
     ).join('');
@@ -13826,6 +13838,13 @@ function wireKitSectionEvents(){
       setKitTick(planId, cb.dataset.itemKey, cb.dataset.category, cb.checked, cb.dataset.label || null);
       touchLocalKitRow(cb.dataset.itemKey, cb.dataset.category, {ticked: cb.checked});
       renderResponsibilityList();
+    });
+  });
+  kitBody.querySelectorAll('.plan-kit-qty').forEach(inp=>{
+    inp.addEventListener('change', ()=>{
+      const qty = inp.value.trim();
+      setKitItemQuantity(planId, inp.dataset.itemKey, inp.dataset.category, qty);
+      touchLocalKitRow(inp.dataset.itemKey, inp.dataset.category, {quantity: qty || null});
     });
   });
   kitBody.querySelectorAll('.plan-kit-assign').forEach(sel=>{
@@ -13993,6 +14012,7 @@ function renderResponsibilityList(){
 }
 
 let planDetailCurrent = null; // {plan, items, isOwner, assignable} for whichever plan is open in the dialog
+let planDetailVenueCoords = null; // coords staged by the "Edit venue" panel, separate from planVenueCoords below (the "Plan a trip" create form's own var) so the two never cross-contaminate
 
 let planDetailMapInstance = null;
 // A quick "where am I headed" reference map on the trip plan - read-only,
@@ -14170,7 +14190,21 @@ async function openPlanDetail(planId){
         + '<button type="button" class="mini-btn" id="plan-share-upgrade-btn">Upgrade to Pro</button>')
     + '</section>';
 
+  const venueEditHtml = !isOwner ? '' : '<details class="ins-group" data-plan-group="venue-edit" style="margin-bottom:8px;"><summary><span class="ins-group-title">✏️ Edit venue</span></summary>'
+    + '<div class="ins-group-body">'
+    + '<div class="field"><input type="text" maxlength="100" id="plan-detail-venue-input" placeholder="Venue name" value="' + escapeHtml(plan.venue_name || '') + '" autocomplete="pk-venue-plan-detail" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false"></div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap;">'
+    + '<button type="button" class="mini-btn" id="plan-detail-venue-lookup">Search for it</button>'
+    + '<button type="button" class="mini-btn" id="plan-detail-venue-pin">Drop a pin</button>'
+    + '</div>'
+    + '<div id="plan-detail-venue-results" style="margin-top:6px;"></div>'
+    + '<p class="pc-line muted" id="plan-detail-venue-coords-label" style="margin:6px 0 0;"></p>'
+    + '<button type="button" class="mini-btn" id="plan-detail-venue-save-btn" style="margin-top:6px;">Save venue</button>'
+    + '<div class="status" id="plan-detail-venue-status"></div>'
+    + '</div></details>';
+
   body.innerHTML = (ownerName ? '<p class="pc-line muted" style="margin-bottom:8px;">Shared by ' + escapeHtml(ownerName) + '</p>' : '')
+    + venueEditHtml
     + '<div class="profile-catch"><div class="row2">'
       + '<div class="field"><label>Start date</label><input type="date" id="plan-detail-start" value="' + escapeHtml(plan.trip_date) + '"' + (isOwner ? '' : ' disabled') + '></div>'
       + '<div class="field"><label>Return date (optional)</label><input type="date" id="plan-detail-return" value="' + escapeHtml(plan.return_date || '') + '"' + (isOwner ? '' : ' disabled') + '></div>'
@@ -14224,6 +14258,69 @@ async function openPlanDetail(planId){
     const safeName = (p.venue_name || 'trip').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'trip';
     downloadIcsFile('pk-fishing-' + safeName + '.ics', tripIcsText(p));
   });
+
+  // Edit venue - owner-only, same trust level as editing dates. Reuses
+  // resolveTripVenue (the exact same venue-matching/creation logic the
+  // "Plan a trip" form itself uses), so re-pointing a plan at a venue you
+  // already have just links to it instead of creating a duplicate.
+  if(isOwner){
+    planDetailVenueCoords = hasCoords ? {lat: venue.latitude, lng: venue.longitude} : null;
+    const updateVenueCoordsLabel = ()=>{
+      const label = document.getElementById('plan-detail-venue-coords-label');
+      if(label) label.textContent = planDetailVenueCoords ? 'Location set.' : '';
+    };
+    updateVenueCoordsLabel();
+    const venueInput = document.getElementById('plan-detail-venue-input');
+    const lookupBtn = document.getElementById('plan-detail-venue-lookup');
+    if(lookupBtn) lookupBtn.addEventListener('click', async ()=>{
+      const query = venueInput.value.trim();
+      const results = document.getElementById('plan-detail-venue-results');
+      if(query.length < 3){ results.innerHTML = '<div class="empty">Type at least 3 letters first.</div>'; return; }
+      results.innerHTML = '<div class="empty">Searching...</div>';
+      const places = await searchPlaces(query);
+      if(!places.length){
+        results.innerHTML = '<div class="empty">No matching place found — try "Drop a pin" instead.</div>';
+        return;
+      }
+      results.innerHTML = places.map((p,i)=>
+        `<button type="button" class="mini-btn venue-place-result" data-idx="${i}" style="display:block;width:100%;text-align:left;margin-bottom:4px;">
+          <b>${escapeHtml(p.name)}</b><br><span class="pc-line muted">${escapeHtml(p.fullName)}</span>
+        </button>`).join('');
+      results.querySelectorAll('.venue-place-result').forEach(btn=>{
+        btn.addEventListener('click', ()=>{
+          const p = places[parseInt(btn.dataset.idx,10)];
+          venueInput.value = p.name;
+          planDetailVenueCoords = {lat: p.lat, lng: p.lng};
+          updateVenueCoordsLabel();
+          results.innerHTML = '';
+        });
+      });
+    });
+    const pinBtn = document.getElementById('plan-detail-venue-pin');
+    if(pinBtn) pinBtn.addEventListener('click', ()=>{
+      openPinDrop(planDetailVenueCoords, (coords)=>{
+        planDetailVenueCoords = coords;
+        updateVenueCoordsLabel();
+      });
+    });
+    const saveVenueBtn = document.getElementById('plan-detail-venue-save-btn');
+    if(saveVenueBtn) saveVenueBtn.addEventListener('click', async ()=>{
+      const st = document.getElementById('plan-detail-venue-status');
+      const newName = venueInput.value.trim();
+      if(!newName){ st.textContent = 'Venue name is required.'; return; }
+      st.textContent = 'Saving...';
+      saveVenueBtn.disabled = true;
+      try{
+        const newVenue = await resolveTripVenue(newName, planDetailVenueCoords);
+        await sbPatch('trip_plans', 'id=eq.'+plan.id, {venue_id: newVenue.id, venue_name: newVenue.name});
+        openPlanDetail(plan.id);
+      }catch(e){
+        console.error(e);
+        st.textContent = 'Could not save: ' + (e.message || 'unknown error');
+        saveVenueBtn.disabled = false;
+      }
+    });
+  }
 
   const shareUpgradeBtn = document.getElementById('plan-share-upgrade-btn');
   if(shareUpgradeBtn) shareUpgradeBtn.addEventListener('click', ()=> openUpgrade('Sharing a trip plan with mates is a Pro feature.'));
