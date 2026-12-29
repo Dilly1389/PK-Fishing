@@ -12633,6 +12633,36 @@ async function dismissSessionEndNudge(sess){
   catch(e){ console.error('dismissSessionEndNudge failed', e); }
 }
 
+// If the end-of-session nudge itself goes unanswered for a further 48
+// hours (not 48 hours from session start - from whenever that particular
+// nudge actually appeared), the session auto-closes rather than running
+// forever. The logged end time is the last confirmed-active moment (the
+// last "Still here" tap, or session start if that never happened), not
+// "now" - "now" would wrongly claim days of fishing that didn't happen.
+function sessionAutoCloseInfo(sess){
+  if(!sess || !sess.started_at) return null;
+  const startedAtMs = new Date(sess.started_at).getTime();
+  const lastActiveMs = sess.last_still_here_at ? new Date(sess.last_still_here_at).getTime() : startedAtMs;
+  const askedAtMs = sess.last_still_here_at ? lastActiveMs + 24*3600*1000 : startedAtMs + 48*3600*1000;
+  if(Date.now() - askedAtMs < 48*3600*1000) return null;
+  return {endedAtIso: new Date(lastActiveMs).toISOString()};
+}
+async function autoCloseStaleSession(sess, endedAtIso){
+  sessionProvinceManuallySet = false;
+  pkTrack('session_auto_closed', {durationMinutes: Math.round((new Date(endedAtIso) - new Date(sess.started_at))/60000), rods: sess.rods});
+  try{
+    if(navigator.onLine){
+      await sbPatch('sessions', 'id=eq.'+sess.id, {ended_at: endedAtIso});
+      await offlineDelete(OFFLINE_SESSION_STORE, sess.id);
+    }else{
+      sess.ended_at = endedAtIso;
+      await offlinePut(OFFLINE_SESSION_STORE, {id: sess.id, record: sess});
+    }
+  }catch(e){ console.error('autoCloseStaleSession failed', e); }
+  activeSession = null;
+  await clearAllRodState();
+}
+
 // ---------- End-of-session summary (duration, fish, casts, best catch) ----------
 function sessionCompleteBodyHtml(venueName, durationMs, caughtCount, castCount, bestCatch, isPB){
   const durationText = durationMs != null ? fmtDuration(durationMs) : null;
@@ -20833,6 +20863,15 @@ async function renderHome(){
 
   await loadActiveSession();
 
+  let autoClosedNotice = null;
+  if(activeSession){
+    const autoClose = sessionAutoCloseInfo(activeSession);
+    if(autoClose){
+      autoClosedNotice = {venueName: activeSession.venue_name, endedAt: autoClose.endedAtIso};
+      await autoCloseStaleSession(activeSession, autoClose.endedAtIso);
+    }
+  }
+
   if(activeSession){
     // A session's running — that's the most important thing on the screen
     startBtn.style.display = 'none';
@@ -20869,7 +20908,18 @@ async function renderHome(){
     if(endNudgeBtn) endNudgeBtn.addEventListener('click', endActiveSession);
   }else{
     startBtn.style.display = 'block';
-    activeWrap.style.display = 'none';
+    if(autoClosedNotice){
+      activeWrap.style.display = 'block';
+      const when = new Date(autoClosedNotice.endedAt).toLocaleDateString(dateLocale(), {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
+      activeWrap.innerHTML = `<div class="profile-catch">
+          <div class="pc-line">We ended your session at ${escapeHtml(autoClosedNotice.venueName || 'that venue')} — it ran with no response since ${escapeHtml(when)}. Logged catches were kept.</div>
+          <button type="button" class="mini-btn" id="home-auto-closed-dismiss" style="margin-top:8px;">Got it</button>
+        </div>`;
+      const dismissBtn = document.getElementById('home-auto-closed-dismiss');
+      if(dismissBtn) dismissBtn.addEventListener('click', ()=>{ activeWrap.style.display = 'none'; activeWrap.innerHTML = ''; });
+    }else{
+      activeWrap.style.display = 'none';
+    }
   }
 
   // Current conditions where you are — useful for deciding whether to go
