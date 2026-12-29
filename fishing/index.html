@@ -3525,7 +3525,7 @@ const BADGE_DEFS = [
    count: s=> s.competitionCount},
   {key:'grand_slam',     emoji:'🎖️', name:'Grand Slam',        desc:'Caught every species in your Reel Records',
    test: s=> s.recordSpeciesTotal > 0 && s.recordSpeciesCaught >= s.recordSpeciesTotal},
-  {key:'rare_catch',     emoji:'🦄', name:'Rare Catch',        desc:'Landed one of the uncommon ones — Eel, Koi or a Largemouth Yellowfish',
+  {key:'rare_catch',     emoji:'🦄', name:'Rare Catch',        desc:'Landed a genuine rarity — a true eel, Tigerfish, Vundu, a Clanwilliam Yellowfish, a billfish, Potato Bass, or a shore shark',
    count: s=> s.rareCatchCount},
   {key:'beat_your_best', emoji:'📈', name:'Personal Best',     desc:'Beat your own record for a species',
    count: s=> s.beatenOwnPbCount},
@@ -3609,7 +3609,22 @@ const COMPETITION_BADGE_DEFS = [
 // mandatory catch-and-release — Smallmouth and Scaly are common by
 // comparison, which is exactly why they're kept as separate species
 // rather than one generic "Yellowfish" that would wrongly badge both.
-const RARE_SPECIES = ['Eel','Koi','Largemouth Yellowfish'];
+// Revised from the original ['Eel','Koi','Largemouth Yellowfish'] - "Eel" was
+// a stale reference to a legacy umbrella name the picker hasn't offered in a
+// while (only the three specific eel species are selectable now, so no new
+// eel catch could ever match it), Koi is a feral, often-nuisance escapee
+// rather than a prize, and Largemouth Yellowfish is common enough at normal
+// sizes that it doesn't need a species-rarity badge - a big one already
+// earns ten_kg on its own merits. This list is deliberately species anyone
+// could realistically never encounter at all, not "a common species but a
+// huge one" (that's what ten_kg already rewards), spanning both fresh and
+// salt water.
+const RARE_SPECIES = [
+  'Longfin Eel','Shortfin Eel','Giant Mottled Eel',
+  'Tigerfish','Vundu','Clanwilliam Yellowfish',
+  'Black Marlin','Blue Marlin','Sailfish','Potato Bass',
+  'Ragged-tooth Shark','Bronze Whaler','Bull Shark'
+];
 
 // South African entries below were cross-checked against SANBI, IUCN range
 // data, FishBase, the FBIS-linked iNaturalist South Africa freshwater-fish
