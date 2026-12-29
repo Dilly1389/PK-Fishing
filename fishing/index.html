@@ -3451,9 +3451,10 @@ function formatWeight(kg){
 }
 
 const ALL_BAIT_TYPES = [
-  'Artificial / Lures','Big hard floats','Big soft floats','Boilies','Bread, dough & meat',
-  'Crankbait','Fish & Cut bait','Fly','Groundbait','Jig','Live bait','Mielies','Oozer',
-  'Other','Particles/Seeds','Paste','Pellets','Pop-ups','Small hard floats',
+  'Artificial / Lures','Big hard floats','Big soft floats','Bloodworm','Boilies','Bread, dough & meat',
+  'Chokka / Squid','Crankbait','Fish & Cut bait','Fly','Groundbait','Jig','Live bait',
+  'Mielies','Mussel','Oozer','Other','Particles/Seeds','Paste','Pellets','Pop-ups',
+  'Prawn','Redbait','Sardine / Pilchard','Small hard floats',
   'Small soft floats','Soft plastics','Spinnerbait','Tiger nuts','Topwater lure','Wafters'
 ];
 
@@ -3602,7 +3603,7 @@ const RARE_SPECIES = ['Eel','Koi','Largemouth Yellowfish'];
 // tile — they're no longer offered anywhere a species gets picked; "+ Other
 // species" → type it in covers anyone genuinely unsure which fish they caught.
 const ALL_TROPHY_SPECIES = [
-  'Carp','Mirror Carp','Leather Carp','Grass Carp','Barbel',
+  'Carp','Mirror Carp','Leather Carp','Grass Carp','Barbel','Vundu',
   'Yellowfish','Largemouth Yellowfish','Smallmouth Yellowfish','Clanwilliam Yellowfish','Scaly Yellowfish',
   'Large-scale Yellowfish','KwaZulu-Natal Yellowfish','Papermouth','Clanwilliam Sawfin','Berg-Breede River Whitefish',
   'Bass','Largemouth Bass','Smallmouth Bass','Spotted Bass','Bluegill Sunfish',
@@ -3611,7 +3612,7 @@ const ALL_TROPHY_SPECIES = [
   'Eel','Longfin Eel','Shortfin Eel','Giant Mottled Eel',
   'Tigerfish','African Pike','Rainbow Trout','Brown Trout','Eastern Cape Rocky',
   'Galjoen','Elf / Shad','Dusky Kob','Squaretail Kob','Geelbek','Spotted Grunter','Garrick','River Snapper',
-  'Blacktail','Karanteen','Cape Stumpnose','Natal Stumpnose','Oxeye Tarpon',
+  'Blacktail','Stonebream','Karanteen','Cape Stumpnose','Natal Stumpnose','Oxeye Tarpon',
   'White Steenbras','West Coast Steenbras','Red Steenbras','White Musselcracker','Black Musselcracker',
   'Red Roman','Red Stumpnose','Santer','Slinger','Dageraad','Hottentot','Blue Hottentot','Carpenter','Bronze Bream','Zebra',
   'Cape Snoek','Yellowtail','King Mackerel','Queen Mackerel','Barracuda','Wahoo','Dorado',
@@ -3633,7 +3634,7 @@ const SPECIES_BY_COUNTRY = {
     {v:'Grass Carp', l:'Grass Carp'}, {v:'Koi', l:'Koi'},
     {v:'Largemouth Bass', l:'Largemouth Bass'}, {v:'Smallmouth Bass', l:'Smallmouth Bass'},
     {v:'Spotted Bass', l:'Spotted Bass'}, {v:'Bluegill Sunfish', l:'Bluegill Sunfish'},
-    {v:'Barbel', l:'Barbel (Catfish)'},
+    {v:'Barbel', l:'Barbel (Catfish)'}, {v:'Vundu', l:'Vundu'},
     {v:'Mozambique Tilapia', l:'Mozambique Tilapia (Kurper)'},
     {v:'Banded Tilapia', l:'Banded Tilapia'}, {v:'Redbreast Tilapia', l:'Redbreast Tilapia'}, {v:'Black Tilapia', l:'Black Tilapia'},
     {v:'Nile Tilapia', l:'Nile Tilapia'}, {v:'Blue Tilapia', l:'Blue Tilapia'}, {v:'Threespot Tilapia', l:'Threespot Tilapia'},
@@ -3649,8 +3650,7 @@ const SPECIES_BY_COUNTRY = {
     {v:'Longfin Eel', l:'Longfin Eel'}, {v:'Shortfin Eel', l:'Shortfin Eel'},
     {v:'Giant Mottled Eel', l:'Giant Mottled Eel'},
     {v:'Tigerfish', l:'Tigerfish'}, {v:'African Pike', l:'African Pike'},
-    {v:'Rainbow Trout', l:'Rainbow Trout'}, {v:'Brown Trout', l:'Brown Trout'},
-    {v:'Eastern Cape Rocky', l:'Eastern Cape Rocky'}
+    {v:'Rainbow Trout', l:'Rainbow Trout'}, {v:'Brown Trout', l:'Brown Trout'}
   ],
   'United Kingdom': [
     {v:'Carp', l:'Common Carp'}, {v:'Mirror Carp', l:'Mirror Carp'}, {v:'Grass Carp', l:'Grass Carp'},
@@ -3671,6 +3671,7 @@ const SALTWATER_SPECIES_BY_COUNTRY = {
     {v:'Squaretail Kob', l:'Squaretail Kob'}, {v:'Geelbek', l:'Geelbek (Cape Salmon)'},
     {v:'Spotted Grunter', l:'Spotted Grunter'}, {v:'Garrick', l:'Garrick (Leervis)'},
     {v:'River Snapper', l:'River Snapper'}, {v:'Blacktail', l:'Blacktail (Dassie)'},
+    {v:'Stonebream', l:'Stonebream (Stinker)'},
     {v:'Karanteen', l:'Karanteen (Strepie)'}, {v:'Cape Stumpnose', l:'Cape Stumpnose'},
     {v:'Natal Stumpnose', l:'Natal Stumpnose'}, {v:'Oxeye Tarpon', l:'Oxeye Tarpon'},
     {v:'White Steenbras', l:'White Steenbras'}, {v:'West Coast Steenbras', l:'West Coast Steenbras'},
@@ -3783,6 +3784,7 @@ const SPECIES_GROUPS = {
       {n:'Garrick', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
       {n:'River Snapper', p:['Eastern Cape','KwaZulu-Natal']},
       {n:'Blacktail', p:['Western Cape','Eastern Cape','KwaZulu-Natal']},
+      {n:'Stonebream', p:['KwaZulu-Natal','Eastern Cape']},
       {n:'Karanteen', p:['Western Cape','Eastern Cape']},
       {n:'Cape Stumpnose', p:['Western Cape','Eastern Cape']},
       {n:'Natal Stumpnose', p:['KwaZulu-Natal','Eastern Cape']},
