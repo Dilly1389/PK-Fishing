@@ -780,6 +780,9 @@
   dialog#profile-modal #profile-close, dialog#badge-bookcase-modal #badge-bookcase-close,
   dialog#competition-detail-modal #competition-detail-close, dialog#notif-modal #notif-close,
   dialog#session-complete-modal #session-complete-done-btn{display:none;}
+  /* The cabinet sizes itself to fit without scrolling (see fitCabinetOpts
+     in JS) - overflow:hidden here is the safety net, not the mechanism. */
+  dialog#badge-bookcase-modal .modal-card{overflow:hidden;}
   /* Weather is a quick lookup, not a destination - a bottom sheet anchored
      to the bottom of the screen, not a centered card, so whatever page
      you opened it from (Home, a session) still feels present behind it. */
@@ -19114,6 +19117,21 @@ async function loadBookcaseData(personId){
   return {byKey, compByKey};
 }
 
+// The whole cabinet has to fit on screen with no scrolling (it's a
+// full-screen page now), so work backwards from the actual available
+// height to a column count and badge size that fit every shelf, rather
+// than a fixed size that assumes scrolling will cover the rest.
+function fitCabinetOpts(count){
+  const availH = Math.max(260, window.innerHeight - 230);
+  for(const perRow of [3,4,5,6]){
+    const rows = Math.ceil(count / perRow);
+    // Inverts renderCabinet's own row-height math: image height (px*74/64)
+    // + top/bottom padding (~20px) + label line (~20px) + shelf divider (10px)
+    const px = Math.floor((availH / rows - 50) / 1.156);
+    if(px >= 40 || perRow === 6) return {perRow, px: Math.max(26, px), font: Math.max(8, Math.round(Math.max(26, px) / 6.5))};
+  }
+}
+
 async function openBadgeBookcase(personId){
   const el = document.getElementById('badge-bookcase-cabinet');
   const elComp = document.getElementById('badge-bookcase-cabinet-comp');
@@ -19123,8 +19141,9 @@ async function openBadgeBookcase(personId){
 
   const {byKey, compByKey} = await loadBookcaseData(personId);
 
-  renderCabinet(el, cabinetOrderedBadgeDefs(), byKey, 'Fins of Fame', personId, false);
-  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true);
+  const fameDefs = cabinetOrderedBadgeDefs();
+  renderCabinet(el, fameDefs, byKey, 'Fins of Fame', personId, false, fitCabinetOpts(fameDefs.length));
+  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, fitCabinetOpts(COMPETITION_BADGE_DEFS.length));
   renderBookcaseDots();
 }
 
