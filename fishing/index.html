@@ -873,6 +873,10 @@
      sized from the screen height so it stays big on a tall phone and still
      leaves room for the text on a short landscape one */
   dialog#badge-detail-modal .modal-card{max-width:min(92vw,460px);}
+  /* Desktop has the room for it - the phone-sized 460px card and the badge
+     art inside it both stay small on a wide monitor otherwise. */
+  body.desk-mode dialog#badge-detail-modal .modal-card{max-width:min(80vw,640px);max-height:88vh;}
+  body.desk-mode #badge-detail-img{height:clamp(150px,56vh,520px);}
   #badge-detail-img{width:auto;max-width:100%;height:clamp(150px,44vh,400px);object-fit:contain;}
   @keyframes badgeCelebratePop{
     0%{transform:scale(0.4);opacity:0;}
