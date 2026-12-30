@@ -908,6 +908,26 @@
     background:#ffcd50;z-index:3;animation:bookcaseUnclaimedPulse 1.6s ease-in-out infinite;
   }
   @media (prefers-reduced-motion: reduce){ .bookcase-unclaimed-dot{animation:none;} }
+  /* The confetti burst on actually tapping Claim - each piece is a plain
+     span, positioned/coloured/timed via inline style per piece, falling and
+     spinning once then fading. --rotate-end is set per piece in JS. */
+  @keyframes badgeConfettiFall{
+    0%{ transform: translateY(0) rotate(0deg); opacity:1; }
+    100%{ transform: translateY(210px) rotate(var(--rotate-end, 540deg)); opacity:0; }
+  }
+  .badge-confetti-piece{ position:absolute; top:-10px; border-radius:1px; animation-name: badgeConfettiFall; animation-timing-function: ease-in; animation-fill-mode: both; }
+  /* A single, one-shot bright flash/scale pulse the instant Claim is tapped -
+     distinct from the slower continuous glow that plays beforehand. */
+  @keyframes badgeClaimFlash{
+    0%{ transform: scale(1); filter: drop-shadow(0 0 0px rgba(255,205,80,0)); }
+    35%{ transform: scale(1.18); filter: drop-shadow(0 0 28px rgba(255,205,80,1)); }
+    100%{ transform: scale(1); filter: drop-shadow(0 0 0px rgba(255,205,80,0)); }
+  }
+  .badge-claim-flash{ animation: badgeClaimFlash .6s ease-out both; }
+  @media (prefers-reduced-motion: reduce){
+    .badge-confetti-piece{ display:none; }
+    .badge-claim-flash{ animation:none; }
+  }
   .modal-card h3{margin:0 0 10px;font-size:18px;color:var(--ink);}
   .modal-card p{margin:4px 0;font-size:14px;color:var(--muted);}
   .modal-card p b{color:var(--ink);}
@@ -2825,6 +2845,7 @@
       <span id="badge-detail-new-ribbon" style="display:none;position:absolute;top:-6px;right:-14px;background:var(--dam);color:#fff;font-size:11px;font-weight:800;letter-spacing:.04em;padding:3px 10px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:rotate(8deg);z-index:3;">NEW!</span>
       <img id="badge-detail-img" src="" alt="" loading="lazy" decoding="async" style="margin:0 auto 12px;display:block;">
       <div id="badge-detail-emoji-fallback" style="display:none;font-size:48px;text-align:center;margin:0 auto 12px;"></div>
+      <div id="badge-detail-confetti" style="position:absolute;inset:-20px -40px auto -40px;height:260px;pointer-events:none;overflow:hidden;z-index:4;"></div>
     </div>
     <h3 id="badge-detail-title" style="margin:0 0 6px;"></h3>
     <p class="pc-line muted" id="badge-detail-desc" style="margin-bottom:4px;"></p>
@@ -19253,6 +19274,39 @@ function badgeImageSrc(key, speciesHint){
 // deliberately no hint about what belongs there.
 const CABINET_WOOD = "repeating-linear-gradient(91deg, rgba(255,255,255,.035) 0px, rgba(0,0,0,.05) 2px, rgba(255,255,255,.02) 5px, rgba(0,0,0,.06) 9px), linear-gradient(180deg,#6b4526,#4a2e18)";
 
+// The confetti burst on actually claiming a badge - plain spans, not canvas,
+// since it's one short burst rather than an ongoing effect. Colours are the
+// app's own palette (gold, the brand red, a couple of complementary accents)
+// rather than generic rainbow confetti, so it still feels on-brand.
+const BADGE_CONFETTI_COLORS = ['#ffcd50','#d93240','#3a9d4f','#2f6fa8','#e8cda4'];
+function fireBadgeConfetti(container){
+  if(!container) return;
+  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  container.innerHTML = '';
+  const pieceCount = 28;
+  for(let i=0; i<pieceCount; i++){
+    const piece = document.createElement('span');
+    piece.className = 'badge-confetti-piece';
+    const color = BADGE_CONFETTI_COLORS[i % BADGE_CONFETTI_COLORS.length];
+    const leftPct = Math.round(Math.random()*100);
+    const rotateStart = Math.round(Math.random()*360);
+    const rotateEnd = rotateStart + 360 + Math.round(Math.random()*360);
+    const duration = Math.round(900 + Math.random()*700);
+    const delay = Math.round(Math.random()*180);
+    const w = Math.round(5 + Math.random()*5);
+    piece.style.left = leftPct + '%';
+    piece.style.width = w + 'px';
+    piece.style.height = Math.round(w*0.4) + 'px';
+    piece.style.background = color;
+    piece.style.transform = 'rotate(' + rotateStart + 'deg)';
+    piece.style.setProperty('--rotate-end', rotateEnd + 'deg');
+    piece.style.animationDuration = duration + 'ms';
+    piece.style.animationDelay = delay + 'ms';
+    container.appendChild(piece);
+    setTimeout(()=>{ if(piece.parentNode) piece.remove(); }, duration + delay + 120);
+  }
+}
+
 function openBadgeDetailFor(def, count, whenText, personId, isComp, claimedAt){
   document.getElementById('badge-detail-title').textContent = def.name + (count > 1 ? ' \u00d7' + count : '');
   const detailImg = document.getElementById('badge-detail-img');
@@ -19289,11 +19343,21 @@ function openBadgeDetailFor(def, count, whenText, personId, isComp, claimedAt){
     claimBtn.disabled = true;
     try{
       await sbPatch('badges_earned', 'fisherman_id=eq.'+myId+'&badge_key=eq.'+def.key, {claimed_at: new Date().toISOString()});
-      detailModal.classList.remove('badge-celebrate');
-      ribbon.style.display = 'none';
-      claimBtn.style.display = 'none';
-      // Drop the cabinet's pulsing "unclaimed" dot for this slot, if it's open
-      document.querySelectorAll('.bookcase-badge[data-badge-key="' + def.key + '"] .bookcase-unclaimed-dot').forEach(d=> d.remove());
+      // The claim moment itself: a one-shot bright flash on the art plus a
+      // confetti burst, then settle back to the plain view a beat later so
+      // there's actually time to see it rather than an instant cut.
+      claimBtn.textContent = 'Claimed! 🎉';
+      const activeArtEl = detailImg.style.display === 'none' ? detailFallback : detailImg;
+      activeArtEl.classList.add('badge-claim-flash');
+      fireBadgeConfetti(document.getElementById('badge-detail-confetti'));
+      setTimeout(()=>{
+        detailModal.classList.remove('badge-celebrate');
+        activeArtEl.classList.remove('badge-claim-flash');
+        ribbon.style.display = 'none';
+        claimBtn.style.display = 'none';
+        // Drop the cabinet's pulsing "unclaimed" dot for this slot, if it's open
+        document.querySelectorAll('.bookcase-badge[data-badge-key="' + def.key + '"] .bookcase-unclaimed-dot').forEach(d=> d.remove());
+      }, 900);
     }catch(e){
       console.error('claim badge failed', e);
       claimBtn.disabled = false;
