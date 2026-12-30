@@ -4948,14 +4948,15 @@ document.getElementById('combo-create-btn').addEventListener('click', async ()=>
   }
   st.textContent = 'Saving...';
   try{
-    await sbPost('bait_combinations', {
-      id: uid(),
+    const newComboId = uid();
+    await tackleWrite('bait_combinations', newComboId, {
+      id: newComboId,
       owner_user_id: session.user.id,
       name,
       rig_id: rigDef ? rigDef.id : null,
       rig_name: rigSel.value,
       hook_baits: hookBaits
-    });
+    }, true);
     nameEl.value = '';
     rigSel.value = '';
     comboDraft.hooks = {};
@@ -4972,13 +4973,20 @@ document.getElementById('combo-create-btn').addEventListener('click', async ()=>
 
 async function loadBaitCombinations(){
   if(!isSignedIn()) return [];
+  const toDisplay = rows => rows.map(r=>({
+    id: r.id, name: r.name, rigId: r.rig_id, rigName: r.rig_name,
+    hookBaits: r.hook_baits || {}
+  }));
   try{
     const rows = await sbGet('bait_combinations?select=*&owner_user_id=eq.'+session.user.id+'&order=name.asc');
-    return rows.map(r=>({
-      id: r.id, name: r.name, rigId: r.rig_id, rigName: r.rig_name,
-      hookBaits: r.hook_baits || {}
+    return toDisplay(await applyPendingTackleWrites('bait_combinations', rows));
+  }catch(e){
+    console.error('loadBaitCombinations failed', e);
+    const fallback = myBaitCombinations.map(c=>({
+      id: c.id, name: c.name, rig_id: c.rigId, rig_name: c.rigName, hook_baits: c.hookBaits
     }));
-  }catch(e){ console.error('loadBaitCombinations failed', e); return []; }
+    return toDisplay(await applyPendingTackleWrites('bait_combinations', fallback));
+  }
 }
 
 let myBaitCombinations = [];
@@ -5018,7 +5026,7 @@ async function renderCombosList(){
     btn.addEventListener('click', async ()=>{
       if(!confirmDelete('this bait combination')) return;
       try{
-        await sbDelete('bait_combinations', 'id=eq.'+btn.dataset.comboRemove);
+        await tackleDelete('bait_combinations', btn.dataset.comboRemove);
         renderCombosList();
         renderAll();
       }catch(e){
@@ -5596,10 +5604,11 @@ const OFFLINE_ROD_STORE = 'pending_rod_state';
 const OFFLINE_SESSION_STORE = 'pending_sessions';
 const OFFLINE_VENUE_STORE = 'pending_venues';
 const OFFLINE_KIT_STORE = 'pending_kit_items';
+const OFFLINE_TACKLE_STORE = 'pending_tackle';
 
 function openOfflineDb(){
   return new Promise((resolve, reject)=>{
-    const req = indexedDB.open(OFFLINE_DB, 4);
+    const req = indexedDB.open(OFFLINE_DB, 5);
     req.onupgradeneeded = ()=>{
       const db = req.result;
       if(!db.objectStoreNames.contains(OFFLINE_STORE)){
@@ -5619,6 +5628,12 @@ function openOfflineDb(){
         // Keyed by plan+item so repeated ticks/qty/assign changes to the
         // same item just overwrite the latest pending state, same as rod state
         db.createObjectStore(OFFLINE_KIT_STORE, {keyPath: 'id'});
+      }
+      if(!db.objectStoreNames.contains(OFFLINE_TACKLE_STORE)){
+        // Keyed by the tackle item/rig/bait combo's own id - see
+        // queueTackleOffline/queueTackleDeleteOffline for how repeated
+        // offline edits to the same row collapse into one queued write.
+        db.createObjectStore(OFFLINE_TACKLE_STORE, {keyPath: 'id'});
       }
     };
     req.onsuccess = ()=> resolve(req.result);
@@ -5679,6 +5694,72 @@ async function queueKitItemOffline(planId, itemKey, category, baseRow, patch){
   };
   const record = Object.assign({}, base, patch);
   await offlinePut(OFFLINE_KIT_STORE, {id: key, record, queuedAt: Date.now()});
+}
+// Tackle Box offline queue - same merge-on-top idea as queueKitItemOffline
+// above: repeated offline edits to the same tackle item/rig/bait combo
+// collapse into one queued write. isNew marks a row that doesn't exist on
+// the server yet (created entirely offline), so syncing POSTs it instead
+// of PATCHing it - and deleting a row that's still isNew just drops the
+// queue entry outright, since there's nothing server-side to tell about it.
+async function queueTackleOffline(table, id, patch, isNew){
+  const existing = await offlineGetOne(OFFLINE_TACKLE_STORE, id);
+  const merged = (existing && !existing.deleted) ? Object.assign({}, existing.patch, patch) : patch;
+  await offlinePut(OFFLINE_TACKLE_STORE, {
+    id, table, patch: merged,
+    isNew: isNew || !!(existing && existing.isNew),
+    deleted: false, queuedAt: Date.now()
+  });
+}
+async function queueTackleDeleteOffline(table, id){
+  const existing = await offlineGetOne(OFFLINE_TACKLE_STORE, id);
+  if(existing && existing.isNew){
+    await offlineDelete(OFFLINE_TACKLE_STORE, id);
+    return;
+  }
+  await offlinePut(OFFLINE_TACKLE_STORE, {id, table, deleted: true, queuedAt: Date.now()});
+}
+// Every tackle item/rig/bait combo write goes through here so a lost
+// connection (or a flaky one that throws mid-request) queues it instead of
+// throwing - same degrade-to-offline-queue pattern already used for
+// catches, sessions and venues elsewhere in the app. A genuine server
+// rejection (e.g. the free tier's tackle cap) queues the same way and
+// surfaces as a normal sync error once reconnected, rather than being
+// specially detected here.
+async function tackleWrite(table, id, record, isNew){
+  if(navigator.onLine){
+    try{
+      if(isNew) await sbPost(table, record); else await sbPatch(table, 'id=eq.'+id, record);
+      return;
+    }catch(e){ console.error(e); }
+  }
+  await queueTackleOffline(table, id, record, !!isNew);
+  updateOfflineBanner();
+}
+async function tackleDelete(table, id){
+  if(navigator.onLine){
+    try{ await sbDelete(table, 'id=eq.'+id); return; }catch(e){ console.error(e); }
+  }
+  await queueTackleDeleteOffline(table, id);
+  updateOfflineBanner();
+}
+// Merges this table's queued offline writes on top of a freshly-loaded
+// row list, so a tackle item/rig/bait combo added, edited or deleted with
+// no connection shows up (or disappears) immediately in the UI instead of
+// only once it actually syncs. Operates on raw server-row shape - callers
+// that map rows into a friendlier shape (e.g. loadBaitCombinations) merge
+// first, then map.
+async function applyPendingTackleWrites(table, rows){
+  let pending = [];
+  try{ pending = (await offlineGetAll(OFFLINE_TACKLE_STORE)).filter(p=> p.table === table); }catch(e){ return rows; }
+  if(!pending.length) return rows;
+  const byId = new Map(rows.map(r=> [r.id, r]));
+  pending.forEach(p=>{
+    if(p.deleted){ byId.delete(p.id); return; }
+    const current = byId.get(p.id) || (p.isNew ? {id: p.id} : null);
+    if(!current) return; // an edit queued for a row we otherwise know nothing about - nothing to merge onto
+    byId.set(p.id, Object.assign({}, current, p.patch, {id: p.id}));
+  });
+  return [...byId.values()];
 }
 async function offlineDelete(storeName, key){
   try{
@@ -5814,12 +5895,29 @@ async function syncPendingCatches(){
   const pendingVenues = await offlineGetAll(OFFLINE_VENUE_STORE);
   const pendingSessions = await offlineGetAll(OFFLINE_SESSION_STORE);
   const pendingKitItems = await offlineGetAll(OFFLINE_KIT_STORE);
-  if(pending.length === 0 && pendingRods.length === 0 && pendingVenues.length === 0 && pendingSessions.length === 0 && pendingKitItems.length === 0){
+  const pendingTackle = await offlineGetAll(OFFLINE_TACKLE_STORE);
+  if(pending.length === 0 && pendingRods.length === 0 && pendingVenues.length === 0 && pendingSessions.length === 0 && pendingKitItems.length === 0 && pendingTackle.length === 0){
     updateOfflineBanner();
     return;
   }
   isSyncing = true;
   let synced = 0;
+
+  // Tackle items/rigs/bait combos - like venues and sessions, these don't
+  // depend on anything else pending syncing first, so this can run early.
+  for(const item of pendingTackle){
+    try{
+      if(item.deleted){
+        await sbDelete(item.table, 'id=eq.'+item.id);
+      }else if(item.isNew){
+        await sbPost(item.table, Object.assign({}, item.patch, {id: item.id}));
+      }else{
+        await sbPatch(item.table, 'id=eq.'+item.id, item.patch);
+      }
+      await offlineDelete(OFFLINE_TACKLE_STORE, item.id);
+      synced++;
+    }catch(e){ console.error('Sync failed for tackle item', item.table, item.id, e); }
+  }
 
   // Venues and sessions go first — catches reference them
   for(const item of pendingVenues){
@@ -5878,6 +5976,13 @@ async function syncPendingCatches(){
   // If a trip plan happens to be open when kit items finish syncing, refresh
   // it too - otherwise it keeps showing the pre-sync state until closed and reopened.
   if(pendingKitItems.length && planDetailCurrent) refreshKitSection();
+  // Same idea for Tackle Box - whichever of these lists is currently open
+  // re-renders once its queued items have actually landed on the server.
+  if(pendingTackle.length){
+    renderTackleList();
+    renderRigsList();
+    renderCombosList();
+  }
 }
 
 async function updateOfflineBanner(){
@@ -5888,12 +5993,14 @@ async function updateOfflineBanner(){
   const pendingSessions = await offlineGetAll(OFFLINE_SESSION_STORE);
   const pendingVenues = await offlineGetAll(OFFLINE_VENUE_STORE);
   const pendingKitItems = await offlineGetAll(OFFLINE_KIT_STORE);
-  const total = pending.length + pendingRods.length + pendingSessions.length + pendingVenues.length + pendingKitItems.length;
+  const pendingTackle = await offlineGetAll(OFFLINE_TACKLE_STORE);
+  const total = pending.length + pendingRods.length + pendingSessions.length + pendingVenues.length + pendingKitItems.length + pendingTackle.length;
   const parts = [];
   if(pending.length) parts.push(`${pending.length} catch${pending.length===1?'':'es'}`);
   if(pendingSessions.length) parts.push('session');
   if(pendingRods.length) parts.push('timer state');
   if(pendingKitItems.length) parts.push(`${pendingKitItems.length} kit item${pendingKitItems.length===1?'':'s'}`);
+  if(pendingTackle.length) parts.push(`${pendingTackle.length} tackle item${pendingTackle.length===1?'':'s'}`);
   const label = parts.length ? parts.join(' + ') : 'changes';
   if(!navigator.onLine){
     banner.style.display = 'block';
@@ -7610,7 +7717,7 @@ function renderTackleRestockBanner(){
       const id = btn.dataset.restock;
       btn.disabled = true;
       try{
-        await sbPatch('tackle_items', 'id=eq.'+id, {fill_level: 100});
+        await tackleWrite('tackle_items', id, {fill_level: 100}, false);
         const cached = tackleItemsCache.find(x=>x.id===id);
         if(cached) cached.fill_level = 100;
         renderTackleRestockBanner();
@@ -8739,8 +8846,14 @@ async function loadTackleItems(){
     // Keep the list fetch light: never pull the photo blob here, only whether one exists
     const rows = await sbGet('tackle_items?select=id,name,brand,category,bait_type,flavour,notes,has_photo,owner_user_id,is_shared,fill_level,inactive&order=category.asc,name.asc');
     clearDbError();
-    return rows;
-  }catch(e){ console.error(e); showDbError('Could not reach Supabase.'); return []; }
+    return await applyPendingTackleWrites('tackle_items', rows);
+  }catch(e){
+    console.error(e);
+    showDbError('Could not reach Supabase.');
+    // Offline or unreachable - fall back to the last known list (still with
+    // any pending offline writes merged in) rather than looking empty.
+    return await applyPendingTackleWrites('tackle_items', tackleItemsCache || []);
+  }
 }
 async function loadSharedWithMeTackleItemIds(){
   if(!isSignedIn()) return new Map();
@@ -8818,7 +8931,7 @@ function knownFlavourSuggestionLabel(hit){
   return `Looks like <b>${escapeHtml(hit.brand)}</b>'s ${flavourBit}`;
 }
 async function insertTackleItem(item){
-  await sbPost('tackle_items', item);
+  await tackleWrite('tackle_items', item.id, item, true);
 }
 async function shareTackleItemWith(tackleItemId, userIds){
   if(!userIds.length) return;
@@ -8988,13 +9101,22 @@ async function renderTackleItemEditForm(itemId, containerEl){
         notes: containerEl.querySelector('.tackle-edit-notes').value.trim()
       };
       const photoInput = document.getElementById('tackle-edit-photo-'+itemId);
+      let photoSkipped = false;
       if(photoInput && photoInput.files[0]){
-        patch.photo = await uploadPhoto(photoInput.files[0], {maxDim: 1000, quality: 0.85});
-        patch.has_photo = true;
+        // A photo is a real upload, not just a row - queuing the raw bytes
+        // offline isn't worth it for this pass, so it's skipped and added
+        // again once back online, same as every other field in this patch
+        // still saves either way.
+        if(navigator.onLine){
+          patch.photo = await uploadPhoto(photoInput.files[0], {maxDim: 1000, quality: 0.85});
+          patch.has_photo = true;
+        }else{
+          photoSkipped = true;
+        }
       }
-      await sbPatch('tackle_items', 'id=eq.'+itemId, patch);
-      st.textContent = 'Saved.';
-      setTimeout(()=> st.textContent='', 1200);
+      await tackleWrite('tackle_items', itemId, patch, false);
+      st.textContent = photoSkipped ? 'Saved. Add the photo again once you\'re back online.' : 'Saved.';
+      setTimeout(()=> st.textContent='', photoSkipped ? 3000 : 1200);
       renderTackleList();
       if(document.getElementById('admin-tackle-list')) renderAdminTackleList();
       await loadGearOptions();
@@ -9038,7 +9160,7 @@ async function renderTackleItemShareManager(itemId, containerEl){
     everyoneCb.addEventListener('change', async ()=>{
       everyoneCb.disabled = true;
       try{
-        await sbPatch('tackle_items', 'id=eq.'+itemId, {is_shared: everyoneCb.checked});
+        await tackleWrite('tackle_items', itemId, {is_shared: everyoneCb.checked}, false);
         renderTackleList();
       }catch(e){ console.error(e); everyoneCb.checked = !everyoneCb.checked; }
       everyoneCb.disabled = false;
@@ -9124,7 +9246,7 @@ function renderTackleSharePicker(){
     </label>`).join('');
 }
 async function deleteTackleItem(id){
-  await sbDelete('tackle_items', 'id=eq.'+id);
+  await tackleDelete('tackle_items', id);
 }
 // Photos shown next to tackle items and rigs. The lists load without photos (fast), then this
 // fetches them in one request per table and fills them in. Tapping one opens the full viewer.
@@ -9149,15 +9271,21 @@ async function fillThumbs(root, table){
 }
 
 // ---------- Rigs (built by users, feeds the Rig dropdown on Timers) ----------
-async function insertRig(item){ await sbPost('rigs', item); }
-async function deleteRig(id){ await sbDelete('rigs', 'id=eq.'+id); }
+async function insertRig(item){ await tackleWrite('rigs', item.id, item, true); }
+async function deleteRig(id){ await tackleDelete('rigs', id); }
+let rigsFullCache = [];
 async function loadRigsFull(){
   try{
     // Keep the list fetch light: never pull the photo blob here, only whether one exists
     const rows = await sbGet('rigs?select=id,name,brand,uses_bom,hook_count,creator_user_id,has_photo,copied_from,hook_labels&order=name.asc');
     clearDbError();
-    return rows;
-  }catch(e){ console.error(e); showDbError('Could not reach Supabase.'); return []; }
+    rigsFullCache = await applyPendingTackleWrites('rigs', rows);
+    return rigsFullCache;
+  }catch(e){
+    console.error(e);
+    showDbError('Could not reach Supabase.');
+    return await applyPendingTackleWrites('rigs', rigsFullCache);
+  }
 }
 // Shows the actual feed methods rather than a bare Bom yes/no
 function feedMethodPills(r){
@@ -9415,7 +9543,7 @@ async function renderRigsList(){
           hook_labels: anyNamed ? JSON.stringify(newLabels) : null
         };
         try{
-          await sbPatch('rigs', 'id=eq.'+rigId, patch);
+          await tackleWrite('rigs', rigId, patch, false);
           await loadKnownRigs();
           renderRigsList();
           if(currentPerson) renderAll();
@@ -9455,8 +9583,13 @@ document.getElementById('rig-create-btn').addEventListener('click', async ()=>{
   st.textContent = 'Creating...';
   try{
     let photo = null;
+    let photoSkipped = false;
     if(photoEl.files[0]){
-      photo = await uploadPhoto(photoEl.files[0], {maxDim: 1200, quality: 0.85});
+      if(navigator.onLine){
+        photo = await uploadPhoto(photoEl.files[0], {maxDim: 1200, quality: 0.85});
+      }else{
+        photoSkipped = true;
+      }
     }
     const newRigId = uid();
     await insertRig({
@@ -9481,9 +9614,9 @@ document.getElementById('rig-create-btn').addEventListener('click', async ()=>{
     const feedWrap = document.getElementById('rig-feed-methods');
     if(feedWrap) feedWrap.innerHTML = feedMethodChecksHtml([], 'rig-feed');
     photoEl.value = '';
-    st.textContent = 'Created.';
+    st.textContent = photoSkipped ? 'Created. Add the photo again once you\'re back online.' : 'Created.';
     pkTrack('rig_created', {hasPhoto: !!photo, usesBom: feedMethods.length > 0});
-    setTimeout(()=> st.textContent='', 1200);
+    setTimeout(()=> st.textContent='', photoSkipped ? 3000 : 1200);
     await loadKnownRigs();
     renderRigsList();
     if(currentPerson) renderAll();
@@ -10192,7 +10325,7 @@ await loadTackleCategoryOptions();
     slider.addEventListener('change', async ()=>{
       const v = parseInt(slider.value, 10);
       try{
-        await sbPatch('tackle_items', 'id=eq.'+id, {fill_level: v});
+        await tackleWrite('tackle_items', id, {fill_level: v}, false);
         const cached = tackleItemsCache.find(x=>x.id===id);
         if(cached) cached.fill_level = v;
         renderTackleRestockBanner();
@@ -10253,9 +10386,17 @@ document.getElementById('tackle-add-btn').addEventListener('click', async ()=>{
   st.textContent = 'Adding...';
   try{
     let photo = null;
+    let photoSkipped = false;
     if(photoEl.files[0]){
-      // 1000px is sharp enough to see the detail on a phone without making the list slow to load
-      photo = await uploadPhoto(photoEl.files[0], {maxDim: 1000, quality: 0.85});
+      // A photo is a real upload, not just a row - queuing the raw bytes
+      // offline isn't worth it for this pass, so the item saves without
+      // one and the photo gets added again once back online.
+      if(navigator.onLine){
+        // 1000px is sharp enough to see the detail on a phone without making the list slow to load
+        photo = await uploadPhoto(photoEl.files[0], {maxDim: 1000, quality: 0.85});
+      }else{
+        photoSkipped = true;
+      }
     }
     const newItemId = uid();
     const categoryValue = catEl.value;
@@ -10274,7 +10415,12 @@ document.getElementById('tackle-add-btn').addEventListener('click', async ()=>{
       is_shared: isSuperUser() && everyoneEl && everyoneEl.checked
     });
     const selectedFriendIds = Array.from(document.querySelectorAll('.tackle-share-check:checked')).map(cb=>cb.value);
-    await shareTackleItemWith(newItemId, selectedFriendIds);
+    if(selectedFriendIds.length){
+      // Sharing is its own table/feature, out of scope for the offline
+      // queue - the tackle item itself still saves (queued) either way,
+      // so a share failure here shouldn't read as the whole add failing.
+      try{ await shareTackleItemWith(newItemId, selectedFriendIds); }catch(e){ console.error('Could not share new tackle item', e); }
+    }
     nameEl.value = '';
     brandEl.value = '';
     notesEl.value = '';
@@ -10290,9 +10436,9 @@ document.getElementById('tackle-add-btn').addEventListener('click', async ()=>{
     fillEl.value = 100;
     document.getElementById('tackle-fill-bar').style.height = '100%';
     document.getElementById('tackle-fill-readout').textContent = '100% left';
-    st.textContent = 'Added.';
+    st.textContent = photoSkipped ? 'Added. Add the photo again once you\'re back online.' : 'Added.';
     pkTrack('tackle_item_added', {category: categoryValue, hasPhoto: !!photo});
-    setTimeout(()=> st.textContent='', 1200);
+    setTimeout(()=> st.textContent='', photoSkipped ? 3000 : 1200);
     renderTackleList();
     if(categoryValue === 'Rods' || categoryValue === 'Reels'){
       await loadGearOptions();
@@ -18345,7 +18491,7 @@ document.getElementById('delete-account-final-btn').addEventListener('click', as
     // Clear anything held locally too
     try{
       const db = await openOfflineDb();
-      [OFFLINE_STORE, OFFLINE_ROD_STORE, OFFLINE_SESSION_STORE, OFFLINE_VENUE_STORE, OFFLINE_KIT_STORE].forEach(storeName=>{
+      [OFFLINE_STORE, OFFLINE_ROD_STORE, OFFLINE_SESSION_STORE, OFFLINE_VENUE_STORE, OFFLINE_KIT_STORE, OFFLINE_TACKLE_STORE].forEach(storeName=>{
         const tx = db.transaction(storeName, 'readwrite');
         tx.objectStore(storeName).clear();
       });
