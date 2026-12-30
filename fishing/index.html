@@ -1572,6 +1572,9 @@
             <input type="date" id="details-birthday" style="max-width:220px;">
             <p class="pc-line muted" style="margin-top:4px;">Used for your Birthday Catch badge. Only the day and month ever show to anyone else — the year is private.</p>
           </div>
+          <div class="field" id="details-consent-wrap" style="display:none;">
+            <label class="check-row"><input type="checkbox" id="details-consent"> I confirm I have my parent or guardian's permission to use PK Fishing.</label>
+          </div>
           <p class="pc-line muted" style="margin-top:-6px;margin-bottom:12px;">Name, surname, country, and birthday are private — only you can see them here, never shown publicly.</p>
           <div class="field">
             <label>Email</label>
@@ -2459,6 +2462,9 @@
     <div class="field">
       <label>Birthday</label>
       <input type="date" id="complete-profile-birthday">
+    </div>
+    <div class="field" id="complete-profile-consent-wrap" style="display:none;">
+      <label class="check-row"><input type="checkbox" id="complete-profile-consent"> I confirm I have my parent or guardian's permission to use PK Fishing.</label>
     </div>
     <button class="primary-btn" id="complete-profile-save">Save and continue</button>
     <div class="status" id="complete-profile-status"></div>
@@ -6390,6 +6396,16 @@ function populateMyDetails(){
   document.getElementById('details-birthday').value = (p.birth_year && p.birth_month && p.birth_day)
     ? p.birth_year + '-' + String(p.birth_month).padStart(2,'0') + '-' + String(p.birth_day).padStart(2,'0')
     : '';
+  const consentWrap = document.getElementById('details-consent-wrap');
+  const consentBox = document.getElementById('details-consent');
+  if(p.birth_year && p.birth_month && p.birth_day){
+    const age = ageFromBirthdate(p.birth_year, p.birth_month, p.birth_day);
+    consentWrap.style.display = (age >= 13 && age < 18) ? 'block' : 'none';
+    consentBox.checked = !!p.parent_consent_at;
+  }else{
+    consentWrap.style.display = 'none';
+    consentBox.checked = false;
+  }
   document.getElementById('details-email').value = p.email || '';
   const avatarPreview = document.getElementById('details-avatar-preview');
   if(avatarPreview){
@@ -6510,6 +6526,17 @@ document.getElementById('reel-records-showall-btn').addEventListener('click', ()
   renderReelRecordsSpeciesList();
 });
 
+// Same reasoning as the complete-profile prompt - shows the consent
+// checkbox the moment a 13-17 birthday is entered, before Save is pressed.
+document.getElementById('details-birthday').addEventListener('change', function(){
+  const val = this.value;
+  const wrap = document.getElementById('details-consent-wrap');
+  if(!val){ wrap.style.display = 'none'; return; }
+  const [y,m,d] = val.split('-').map(n=> parseInt(n,10));
+  const age = ageFromBirthdate(y,m,d);
+  wrap.style.display = (age >= 13 && age < 18) ? 'block' : 'none';
+});
+
 document.getElementById('details-save-btn').addEventListener('click', async ()=>{
   const p = people.find(x=>x.user_id === session.user.id);
   const st = document.getElementById('details-save-status');
@@ -6524,19 +6551,33 @@ document.getElementById('details-save-btn').addEventListener('click', async ()=>
   const avatarInput = document.getElementById('details-avatar-input');
 
   if(!name){ st.textContent = 'Enter a display name.'; return; }
+  let birthYear = null, birthMonth = null, birthDay = null;
+  if(birthdayVal){
+    const parts = birthdayVal.split('-');
+    birthYear = parseInt(parts[0], 10);
+    birthMonth = parseInt(parts[1], 10);
+    birthDay = parseInt(parts[2], 10);
+  }
+  let parentConsentAt;
+  if(birthYear){
+    const age = ageFromBirthdate(birthYear, birthMonth, birthDay);
+    if(age < 13){ st.textContent = 'Sorry - you need to be at least 13 to use PK Fishing.'; return; }
+    if(age < 18){
+      if(!document.getElementById('details-consent').checked){ st.textContent = 'Please confirm you have your parent or guardian\'s permission.'; return; }
+      parentConsentAt = p.parent_consent_at || new Date().toISOString();
+    }else{
+      parentConsentAt = null;
+    }
+  }else{
+    parentConsentAt = null;
+  }
   st.textContent = 'Saving...';
   try{
-    let birthYear = null, birthMonth = null, birthDay = null;
-    if(birthdayVal){
-      const parts = birthdayVal.split('-');
-      birthYear = parseInt(parts[0], 10);
-      birthMonth = parseInt(parts[1], 10);
-      birthDay = parseInt(parts[2], 10);
-    }
     const patch = {
       name, email: email || null,
       first_name: firstName || null, last_name: lastName || null, country: country || null,
-      birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay
+      birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay,
+      parent_consent_at: parentConsentAt
     };
     if(avatarInput && avatarInput.files[0]){
       patch.avatar_url = await uploadPhoto(avatarInput.files[0], {maxDim: 900, quality: 0.85});
@@ -20902,6 +20943,17 @@ async function setActivePerson(id){
   checkProfileCompletion();
 }
 
+// Minimum age (Terms of Service): under 13 can't use PK Fishing at all;
+// 13-17 needs a self-attested parent/guardian permission checkbox; 18+ is
+// unrestricted. Used wherever a birthday is entered or changed.
+function ageFromBirthdate(year, month, day){
+  const today = new Date();
+  let age = today.getFullYear() - year;
+  const hadBirthdayThisYear = (today.getMonth()+1 > month) || (today.getMonth()+1 === month && today.getDate() >= day);
+  if(!hadBirthdayThisYear) age--;
+  return age;
+}
+
 // Accounts created before first/last name (or birthday) were required - or
 // linked in some other way that skipped them - get stopped here until they
 // fill it in, a modal with no closedby, so Escape/outside-click can't skip it.
@@ -20919,9 +20971,23 @@ function checkProfileCompletion(){
   document.getElementById('complete-profile-birthday').value = hasBirthday
     ? p.birth_year + '-' + String(p.birth_month).padStart(2,'0') + '-' + String(p.birth_day).padStart(2,'0')
     : '';
+  document.getElementById('complete-profile-consent').checked = false;
+  document.getElementById('complete-profile-consent-wrap').style.display = 'none';
   document.getElementById('complete-profile-status').textContent = '';
   if(!modal.open) modal.showModal();
 }
+
+// Shows the parent/guardian permission checkbox the moment a 13-17 birthday
+// is entered, so it's visible before Save is even pressed, not sprung on
+// them afterward as a rejection.
+document.getElementById('complete-profile-birthday').addEventListener('change', function(){
+  const val = this.value;
+  const wrap = document.getElementById('complete-profile-consent-wrap');
+  if(!val){ wrap.style.display = 'none'; return; }
+  const [y,m,d] = val.split('-').map(n=> parseInt(n,10));
+  const age = ageFromBirthdate(y,m,d);
+  wrap.style.display = (age >= 13 && age < 18) ? 'block' : 'none';
+});
 
 document.getElementById('complete-profile-save').addEventListener('click', async ()=>{
   const firstName = document.getElementById('complete-profile-first-name').value.trim();
@@ -20933,13 +20999,20 @@ document.getElementById('complete-profile-save').addEventListener('click', async
   if(!birthdayVal){ st.textContent = 'Enter your birthday.'; return; }
   if(!currentPersonId){ st.textContent = 'No active profile - try signing in again.'; return; }
   const [birthYear, birthMonth, birthDay] = birthdayVal.split('-').map(n=> parseInt(n,10));
+  const age = ageFromBirthdate(birthYear, birthMonth, birthDay);
+  if(age < 13){ st.textContent = 'Sorry - you need to be at least 13 to use PK Fishing.'; return; }
+  const needsConsent = age < 18;
+  const consentChecked = document.getElementById('complete-profile-consent').checked;
+  if(needsConsent && !consentChecked){ st.textContent = 'Please confirm you have your parent or guardian\'s permission.'; return; }
   st.textContent = 'Saving...';
   try{
-    await sbPatch('fishermen', 'id=eq.'+currentPersonId, {first_name: firstName, last_name: lastName, birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay});
+    const patch = {first_name: firstName, last_name: lastName, birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay};
+    if(needsConsent) patch.parent_consent_at = new Date().toISOString();
+    await sbPatch('fishermen', 'id=eq.'+currentPersonId, patch);
     currentPerson.firstName = firstName;
     currentPerson.lastName = lastName;
     const p = people.find(x=>x.id===currentPersonId);
-    if(p){ p.first_name = firstName; p.last_name = lastName; p.birth_year = birthYear; p.birth_month = birthMonth; p.birth_day = birthDay; }
+    if(p) Object.assign(p, {first_name: firstName, last_name: lastName, birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay}, needsConsent ? {parent_consent_at: patch.parent_consent_at} : {});
     document.getElementById('complete-profile-modal').close();
   }catch(e){
     console.error(e);
@@ -21832,12 +21905,17 @@ function renderTerms(){
     </section>
 
     <section class="card">
-      <p class="sub-heading">2. Your account</p>
+      <p class="sub-heading">2. Minimum age</p>
+      <p class="pc-line">You must be at least 13 years old to use PK Fishing. If you are between 13 and 17, you may only use it with the permission of a parent or guardian — the app asks you to confirm this when you set up your profile, and that confirmation is recorded against your account. If you are under 13, you may not create an account or use the app.</p>
+    </section>
+
+    <section class="card">
+      <p class="sub-heading">3. Your account</p>
       <p class="pc-line">You are responsible for keeping your password confidential and for all activity under your account. Tell the operator promptly if you believe your account has been accessed without authorisation. You must provide accurate information and keep it up to date.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">3. Pro subscription, billing and refunds</p>
+      <p class="sub-heading">4. Pro subscription, billing and refunds</p>
       <p class="pc-line">PK Fishing is free to use, with an optional paid Pro plan for additional features. Pro is billed monthly or yearly. Payment is currently by manual EFT; moving to automated billing is planned, and this section will be updated when that is in place.</p>
       <p class="pc-line">If you cancel Pro, you keep it until the end of the period you have already paid for, and it will not renew after that — there is no refund for the remaining days of a period you have already started.</p>
       <p class="pc-line">If you have just subscribed and have not meaningfully used a Pro-only feature yet, you can ask for a full refund within 7 days of payment. Outside that window, payments are non-refundable except where required by law or at the operator's discretion (for example, a billing error or duplicate charge).</p>
@@ -21847,66 +21925,66 @@ function renderTerms(){
     </section>
 
     <section class="card">
-      <p class="sub-heading">4. Acceptable use</p>
+      <p class="sub-heading">5. Acceptable use</p>
       <p class="pc-line">You agree not to: impersonate another person, upload content you don't have the right to share, use the app to harass or abuse another user, attempt to access another account, or interfere with the app's normal operation.</p>
       <p class="pc-line">Content you post — photographs, notes, comments — must be your own or used with permission. You remain responsible for what you post.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">5. Weather, conditions and location data</p>
+      <p class="sub-heading">6. Weather, conditions and location data</p>
       <p class="pc-line">Weather, moon phase and forecast information shown in the app is retrieved from a third-party provider and is supplied for general informational purposes only. It is <b>not</b> a guarantee of actual conditions and must not be relied on for decisions involving personal safety — always exercise your own judgement, particularly around water, weather warnings, and changing conditions.</p>
       <p class="pc-line">Venue locations, distances and any location data are recorded from information you provide or your device's own positioning, and their accuracy is not guaranteed.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">6. Competitions</p>
+      <p class="sub-heading">7. Competitions</p>
       <p class="pc-line">Competitions are organised by users of the app for their own enjoyment. Standings are calculated from the catch data as recorded at the time. The operator is not responsible for disputes about a competition's outcome, and results shown in the app are treated as final for the purposes of the app itself. Any prizes or stakes arranged between participants are a matter between those participants, not the operator.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">7. Content ownership</p>
+      <p class="sub-heading">8. Content ownership</p>
       <p class="pc-line">You retain ownership of the photographs, notes and other content you upload. By posting it, you grant the operator the right to store and display it within the app for the purpose of operating the app — for example, showing your catch to anglers who follow you. This licence ends when you delete the content or your account.</p>
       <p class="pc-line">If you turn on "Let other anglers share my catches" in Personal preferences, anglers who follow you may generate and share a card image of that catch (photo, species, weight and venue name) outside the app. This is off by default and only applies to catches you choose to allow.</p>
       <p class="pc-line">The PK Fishing name, logo and app design belong to the operator and may not be copied or used elsewhere without permission.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">8. Administration and moderation</p>
+      <p class="sub-heading">9. Administration and moderation</p>
       <p class="pc-line">A designated administrator may view, edit, or remove any record in the app — including catches, tackle, competitions and accounts — where reasonably necessary to operate, maintain, or moderate the app, or to enforce these terms.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">9. Availability</p>
+      <p class="sub-heading">10. Availability</p>
       <p class="pc-line">The app is provided on an "as available" basis. The operator does not guarantee uninterrupted access and may suspend, change, or discontinue any part of the app at any time, including for maintenance.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">10. Limitation of liability</p>
+      <p class="sub-heading">11. Limitation of liability</p>
       <p class="pc-line">The app is provided without warranties of any kind, to the fullest extent permitted by law. The operator is not liable for any loss or damage arising from your use of the app, including but not limited to loss of data, reliance on weather or conditions information, or personal injury sustained while fishing. Nothing in these terms limits liability that cannot be limited under South African law.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">11. Your data</p>
+      <p class="sub-heading">12. Your data</p>
       <p class="pc-line">How your personal information is collected and used is set out in the Privacy Policy, which forms part of these terms.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">12. Termination</p>
+      <p class="sub-heading">13. Termination</p>
       <p class="pc-line">You may stop using the app and delete your data at any time via the Profile tab. The operator may suspend or terminate an account that breaches these terms, or close the app entirely, with reasonable notice where practicable.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">13. Changes to these terms</p>
+      <p class="sub-heading">14. Changes to these terms</p>
       <p class="pc-line">These terms may be updated as the app develops. Material changes will be noted on the What's New page, and the date at the top of this page will be revised. Continued use after a change means you accept the updated terms.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">14. Governing law</p>
+      <p class="sub-heading">15. Governing law</p>
       <p class="pc-line">These terms are governed by the law of South Africa, and any dispute is subject to the jurisdiction of the South African courts.</p>
     </section>
 
     <section class="card">
-      <p class="sub-heading">15. Contact</p>
+      <p class="sub-heading">16. Contact</p>
       <p class="pc-line">Questions about these terms: <b>admin@pksport.co.za</b></p>
     </section>`;
 }
