@@ -1529,6 +1529,7 @@
         <div id="account-signed-in" style="display:none;">
           <p class="pc-line" id="signed-in-as" style="margin-bottom:12px;"></p>
           <p class="pc-line" id="account-plan-line" style="display:none;margin-bottom:12px;"></p>
+          <div id="pro-bonus-area" style="display:none;margin-bottom:12px;"></div>
           <button class="mini-btn danger" id="cancel-subscription-btn" style="display:none;margin-bottom:12px;">Cancel my subscription</button>
           <p class="pc-line muted" id="cancel-subscription-status" style="display:none;margin-bottom:12px;"></p>
           <button class="mini-btn" id="view-my-profile-btn">View my profile</button>
@@ -8021,6 +8022,54 @@ function renderAccountPlanLine(){
   // to tell PayFast to stop billing.
   const cancelBtn = document.getElementById('cancel-subscription-btn');
   if(cancelBtn) cancelBtn.style.display = (p && p.payfast_token) ? 'inline-block' : 'none';
+  renderProBonusArea();
+}
+// A paying Pro subscriber gets the same deal a free account gets from
+// logging 5 catches or blanks (10 outside the summer promo) - except since
+// a trial would do nothing for someone already Pro, start_my_trial() adds
+// the days straight onto their real pro_until instead (see that function).
+// Founders already have Pro for life with no pro_until to extend, so
+// they're left out here same as the referral-reward flow already does.
+// trial_started_at doubles as the one-time "already claimed" flag for
+// this too, exactly as it does for the free-account trial.
+async function renderProBonusArea(){
+  const area = document.getElementById('pro-bonus-area');
+  if(!area) return;
+  const p = myPlan;
+  const mine = (session && session.user) ? people.find(x=>x.user_id===session.user.id) : null;
+  if(!mine || !p || !p.plan || p.plan !== 'pro' || p.founder || p.trial_started_at){
+    area.style.display = 'none';
+    area.innerHTML = '';
+    return;
+  }
+  const isPromo = trialPromoActiveNow();
+  const needed = isPromo ? TRIAL_CATCHES_NEEDED_PROMO : TRIAL_CATCHES_NEEDED;
+  const days = isPromo ? TRIAL_DAYS_PROMO : TRIAL_DAYS;
+  let n = 0;
+  try{
+    const filter = isPromo ? '' : '&caught=eq.true';
+    n = (await sbGet('catches?fisherman_id=eq.' + encodeURIComponent(mine.id) + filter + '&select=id&limit=' + needed)).length;
+  }catch(e){ return; }
+  area.style.display = 'block';
+  if(n >= needed){
+    area.innerHTML = '<button class="mini-btn" id="pro-bonus-btn">Add ' + days + ' free days to my Pro</button>'
+      + (isPromo ? '<p class="pc-line muted" style="margin-top:4px;">☀️ Summer holiday special, unlocked early.</p>' : '');
+    document.getElementById('pro-bonus-btn').addEventListener('click', async (ev)=>{
+      ev.target.disabled = true;
+      try{
+        await sbRpc('start_my_trial', {});
+        await loadMyPlan();
+        alert('Added ' + days + ' days to your Pro subscription.');
+      }catch(e){
+        ev.target.disabled = false;
+        alert('Could not add the bonus days: ' + (e.message || 'unknown error'));
+      }
+    });
+  }else{
+    const left = needed - n;
+    area.innerHTML = '<p class="pc-line muted">Log ' + left + (isPromo ? ' more catch or blank' : ' more caught fish')
+      + ' to add ' + days + ' free days to your Pro subscription' + (isPromo ? ' — summer holiday special, ends 31 January' : '') + '.</p>';
+  }
 }
 function isPro(){
   const p = myPlan;
