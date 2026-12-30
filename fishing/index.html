@@ -874,6 +874,36 @@
      leaves room for the text on a short landscape one */
   dialog#badge-detail-modal .modal-card{max-width:min(92vw,460px);}
   #badge-detail-img{width:auto;max-width:100%;height:clamp(150px,44vh,400px);object-fit:contain;}
+  @keyframes badgeCelebratePop{
+    0%{transform:scale(0.4);opacity:0;}
+    60%{transform:scale(1.08);opacity:1;}
+    100%{transform:scale(1);opacity:1;}
+  }
+  @keyframes badgeCelebrateGlow{
+    0%,100%{filter:drop-shadow(0 0 0px rgba(255,205,80,0));}
+    50%{filter:drop-shadow(0 0 18px rgba(255,205,80,.85));}
+  }
+  dialog#badge-detail-modal.badge-celebrate #badge-detail-img{
+    animation: badgeCelebratePop .5s cubic-bezier(.34,1.56,.64,1) both, badgeCelebrateGlow 1.8s ease-in-out .5s infinite;
+  }
+  dialog#badge-detail-modal.badge-celebrate #badge-detail-emoji-fallback{
+    animation: badgeCelebratePop .5s cubic-bezier(.34,1.56,.64,1) both;
+  }
+  @media (prefers-reduced-motion: reduce){
+    dialog#badge-detail-modal.badge-celebrate #badge-detail-img,
+    dialog#badge-detail-modal.badge-celebrate #badge-detail-emoji-fallback{ animation:none; }
+  }
+  /* A small pulsing dot on a cabinet slot you've earned but not yet opened -
+     same "something's waiting" signal as the notification badge elsewhere. */
+  @keyframes bookcaseUnclaimedPulse{
+    0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(255,205,80,.6);}
+    50%{opacity:.6;box-shadow:0 0 0 5px rgba(255,205,80,0);}
+  }
+  .bookcase-unclaimed-dot{
+    position:absolute;top:6px;left:8px;width:10px;height:10px;border-radius:50%;
+    background:#ffcd50;z-index:3;animation:bookcaseUnclaimedPulse 1.6s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce){ .bookcase-unclaimed-dot{animation:none;} }
   .modal-card h3{margin:0 0 10px;font-size:18px;color:var(--ink);}
   .modal-card p{margin:4px 0;font-size:14px;color:var(--muted);}
   .modal-card p b{color:var(--ink);}
@@ -2787,13 +2817,17 @@
 
 <dialog id="badge-detail-modal" closedby="any" aria-label="Badge details">
   <div class="modal-card" style="text-align:center;max-height:82vh;overflow-y:auto;">
-    <img id="badge-detail-img" src="" alt="" loading="lazy" decoding="async" style="margin:0 auto 12px;display:block;">
-    <div id="badge-detail-emoji-fallback" style="display:none;font-size:48px;text-align:center;margin:0 auto 12px;"></div>
+    <div style="position:relative;display:inline-block;">
+      <span id="badge-detail-new-ribbon" style="display:none;position:absolute;top:-6px;right:-14px;background:var(--dam);color:#fff;font-size:11px;font-weight:800;letter-spacing:.04em;padding:3px 10px;border-radius:999px;box-shadow:0 2px 6px rgba(0,0,0,.35);transform:rotate(8deg);z-index:3;">NEW!</span>
+      <img id="badge-detail-img" src="" alt="" loading="lazy" decoding="async" style="margin:0 auto 12px;display:block;">
+      <div id="badge-detail-emoji-fallback" style="display:none;font-size:48px;text-align:center;margin:0 auto 12px;"></div>
+    </div>
     <h3 id="badge-detail-title" style="margin:0 0 6px;"></h3>
     <p class="pc-line muted" id="badge-detail-desc" style="margin-bottom:4px;"></p>
     <p class="pc-line muted" id="badge-detail-when"></p>
     <button type="button" class="lb-like-btn" id="badge-detail-like-btn" style="display:none;margin:8px auto 0;" aria-label="Give this badge a Lekker"><span aria-hidden="true">👌</span><span class="lb-like-count" id="badge-detail-like-count">0</span></button>
     <div id="badge-detail-history" style="text-align:left;margin-top:10px;"></div>
+    <button class="primary-btn" id="badge-detail-claim-btn" style="display:none;margin-top:14px;">🎉 Claim this badge</button>
     <button class="mini-btn" id="badge-detail-close" style="margin-top:12px;">Close</button>
   </div>
 </dialog>
@@ -8397,6 +8431,19 @@ async function goToNotificationTarget(n){
   if(!n.target_id) return;
   if(n.target_type === 'profile'){
     openProfile(n.target_id);
+  }else if(n.target_type === 'badge'){
+    // target_id is the badge_key itself, not a row id - deep-link straight
+    // into that badge's celebration rather than just opening the profile.
+    const def = BADGE_DEFS.find(d=> d.key === n.target_id);
+    const myId = getMyFishermanId();
+    if(!def || !myId) return;
+    try{
+      const rows = await sbGet('badges_earned?select=earn_count,earned_at,claimed_at&fisherman_id=eq.'+myId+'&badge_key=eq.'+encodeURIComponent(n.target_id));
+      const row = rows[0];
+      if(!row) return;
+      const when = new Date(row.earned_at).toLocaleDateString(dateLocale(), {day:'numeric', month:'short', year:'numeric'});
+      openBadgeDetailFor(def, row.earn_count || 1, 'First earned ' + when, myId, false, !!row.claimed_at);
+    }catch(e){ console.error('badge notification open failed', e); }
   }else if(n.target_type === 'catch'){
     try{
       const rows = await sbGet('catches?id=eq.'+n.target_id+'&select=photos,photo,photo_labels,time,has_known_time');
@@ -16261,7 +16308,7 @@ function buildInsightsHtml(catches, venues, sessions){
 // ---------- Badges ----------
 async function loadBadgesFor(fishermanId){
   try{
-    const rows = await sbGet('badges_earned?select=badge_key,earned_at,earn_count,last_earned_at&fisherman_id=eq.'+fishermanId+'&order=earned_at.asc');
+    const rows = await sbGet('badges_earned?select=badge_key,earned_at,earn_count,last_earned_at,claimed_at&fisherman_id=eq.'+fishermanId+'&order=earned_at.asc');
     return rows;
   }catch(e){ console.error('loadBadgesFor failed', e); return []; }
 }
@@ -16809,9 +16856,10 @@ async function checkAndAwardBadges(){
           await sbRpc('notify_badge_earned', {p_badge_key: badge.key, p_badge_name: badge.name});
           changed++;
         }else if(target > (current.earn_count || 1)){
-          // Earned again — bump the count rather than creating a duplicate
+          // Earned again — bump the count rather than creating a duplicate,
+          // and reset claimed_at so the new tally gets its own celebration
           await sbPatch('badges_earned', 'fisherman_id=eq.'+myId+'&badge_key=eq.'+badge.key, {
-            earn_count: target, last_earned_at: new Date().toISOString()
+            earn_count: target, last_earned_at: new Date().toISOString(), claimed_at: null
           });
           await sbRpc('notify_badge_earned', {p_badge_key: badge.key, p_badge_name: badge.name + ' ×' + target});
           changed++;
@@ -19201,7 +19249,7 @@ function badgeImageSrc(key, speciesHint){
 // deliberately no hint about what belongs there.
 const CABINET_WOOD = "repeating-linear-gradient(91deg, rgba(255,255,255,.035) 0px, rgba(0,0,0,.05) 2px, rgba(255,255,255,.02) 5px, rgba(0,0,0,.06) 9px), linear-gradient(180deg,#6b4526,#4a2e18)";
 
-function openBadgeDetailFor(def, count, whenText, personId, isComp){
+function openBadgeDetailFor(def, count, whenText, personId, isComp, claimedAt){
   document.getElementById('badge-detail-title').textContent = def.name + (count > 1 ? ' \u00d7' + count : '');
   const detailImg = document.getElementById('badge-detail-img');
   const detailFallback = document.getElementById('badge-detail-emoji-fallback');
@@ -19217,7 +19265,36 @@ function openBadgeDetailFor(def, count, whenText, personId, isComp){
   document.getElementById('badge-detail-when').textContent =
     count > 1 ? whenText + ' \u00b7 earned ' + count + ' times'
               : whenText.replace('First earned', 'Earned');
-  document.getElementById('badge-detail-modal').showModal();
+  const detailModal = document.getElementById('badge-detail-modal');
+  detailModal.showModal();
+
+  // The celebration moment: only for your own, non-competition badge, and
+  // only while it's still unclaimed - earning itself already happened the
+  // moment the stats qualified, this is just the "you got it!" acknowledgment.
+  const myId = getMyFishermanId();
+  const ribbon = document.getElementById('badge-detail-new-ribbon');
+  const claimBtn = document.getElementById('badge-detail-claim-btn');
+  const isMine = !!(personId && personId === myId && !isComp);
+  const isUnclaimed = isMine && !claimedAt;
+  detailModal.classList.toggle('badge-celebrate', isUnclaimed);
+  ribbon.style.display = isUnclaimed ? 'block' : 'none';
+  claimBtn.style.display = isUnclaimed ? 'block' : 'none';
+  claimBtn.disabled = false;
+  claimBtn.textContent = '\ud83c\udf89 Claim this badge';
+  claimBtn.onclick = isUnclaimed ? async ()=>{
+    claimBtn.disabled = true;
+    try{
+      await sbPatch('badges_earned', 'fisherman_id=eq.'+myId+'&badge_key=eq.'+def.key, {claimed_at: new Date().toISOString()});
+      detailModal.classList.remove('badge-celebrate');
+      ribbon.style.display = 'none';
+      claimBtn.style.display = 'none';
+      // Drop the cabinet's pulsing "unclaimed" dot for this slot, if it's open
+      document.querySelectorAll('.bookcase-badge[data-badge-key="' + def.key + '"] .bookcase-unclaimed-dot').forEach(d=> d.remove());
+    }catch(e){
+      console.error('claim badge failed', e);
+      claimBtn.disabled = false;
+    }
+  } : null;
 
   // A mate's badge can be given a Lekker, same as a catch - but not your own,
   // and competition badges live in a separate table this counter doesn't cover
@@ -19227,7 +19304,6 @@ function openBadgeDetailFor(def, count, whenText, personId, isComp){
   likeBtn.classList.remove('liked');
   likeBtn.setAttribute('aria-pressed', 'false');
   likeBtn.onclick = null;
-  const myId = getMyFishermanId();
   if(personId && personId !== myId && !isComp && isSignedIn()){
     likeBtn.dataset.fishermanId = personId;
     likeBtn.dataset.badgeKey = def.key;
@@ -19406,11 +19482,12 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
           + b.emoji + '</div>\';">'
           + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#e8cda4;'
           + 'text-shadow:0 1px 2px rgba(0,0,0,.85);min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
+        const unclaimedDot = (!isComp && !e.claimed_at) ? '<span class="bookcase-unclaimed-dot" aria-hidden="true"></span>' : '';
         cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-badge" '
           + 'data-badge-key="' + b.key + '" data-badge-count="' + count + '" data-badge-when="' + escapeHtml(when) + '" '
-          + 'data-badge-comp="' + (isComp ? '1' : '') + '" '
+          + 'data-badge-comp="' + (isComp ? '1' : '') + '" data-badge-claimed="' + (isComp || e.claimed_at ? '1' : '') + '" '
           + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
-          + shellOpen(true) + inner + '</div></button></div>';
+          + shellOpen(true) + unclaimedDot + inner + '</div></button></div>';
       }else{
         inner = '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
           + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div>';
@@ -19543,7 +19620,7 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
       const def = pool.find(x=>x.key === btn.dataset.badgeKey);
       if(!def) return;
       const count = parseInt(btn.dataset.badgeCount || '1', 10);
-      openBadgeDetailFor(def, count, btn.dataset.badgeWhen ? 'First earned ' + btn.dataset.badgeWhen : '', personId, !!btn.dataset.badgeComp);
+      openBadgeDetailFor(def, count, btn.dataset.badgeWhen ? 'First earned ' + btn.dataset.badgeWhen : '', personId, !!btn.dataset.badgeComp, btn.dataset.badgeClaimed === '1');
     });
   });
 }
@@ -19669,8 +19746,9 @@ async function openProfile(personId, focusCatchId){
         const countBubble = count > 1
           ? `<span style="position:absolute;top:-2px;right:8px;background:var(--dam);color:#fff;border:2px solid var(--card-bg);border-radius:999px;min-width:22px;height:22px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;padding:0 4px;">${count}</span>`
           : '';
-        return `<button type="button" class="badge-strip-item" data-badge-key="${b.key}" data-badge-when="${escapeHtml(when)}" data-badge-count="${count}" style="flex-shrink:0;width:82px;text-align:center;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;position:relative;">
-          ${countBubble}
+        const unclaimedDot = (earned && !earned.claimed_at) ? '<span class="bookcase-unclaimed-dot" aria-hidden="true" style="top:-2px;left:4px;"></span>' : '';
+        return `<button type="button" class="badge-strip-item" data-badge-key="${b.key}" data-badge-when="${escapeHtml(when)}" data-badge-count="${count}" data-badge-claimed="${earned && earned.claimed_at ? '1' : ''}" style="flex-shrink:0;width:82px;text-align:center;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;position:relative;">
+          ${countBubble}${unclaimedDot}
           <img src="${badgeImageSrc(b.key)}?v=${BADGE_ASSET_VERSION}" alt="${escapeHtml(b.name)}" style="width:62px;height:62px;object-fit:contain;display:block;margin:0 auto 4px;" loading="lazy" decoding="async" onerror="this.outerHTML='<div style=&quot;width:56px;height:56px;margin:0 auto 4px;border-radius:14px;background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:26px;&quot;>${b.emoji}</div>';">
           <div style="font-size:11px;font-weight:700;color:var(--ink);line-height:1.2;">${escapeHtml(b.name)}</div>
           <div style="font-size:10px;color:var(--muted);">${escapeHtml(when)}</div>
@@ -19884,7 +19962,7 @@ async function openProfile(personId, focusCatchId){
       if(!def) return;
       const count = parseInt(btn.dataset.badgeCount || '1', 10);
       const whenText = btn.dataset.badgeWhen ? 'First earned ' + btn.dataset.badgeWhen : '';
-      openBadgeDetailFor(def, count, whenText, personId);
+      openBadgeDetailFor(def, count, whenText, personId, false, btn.dataset.badgeClaimed === '1');
     });
   });
 
