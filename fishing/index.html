@@ -3613,11 +3613,21 @@ const BADGE_DEFS = [
 // Shelf order in the Fins of Fame cabinet: catches, then variety, then
 // sessions, then weather. Any badge missing from this list goes on the end.
 const BADGE_CABINET_ORDER = [
+  // Catch milestones
   'first_catch','catch_10','catch_50','catch_100','ten_kg','beat_your_best',
+  // Species variety
   'trio','five_species','grand_slam','rare_catch',
-  'first_blank','honest_angler','ten_sessions','three_venues','home_water','venue_best','new_water','tourist','regular_haunt','come_back_kid','blank_breaker',
-  'night_owl','dawn_patrol','competitor',
+  // Sessions (how often, and bouncing back from blanks)
+  'first_blank','honest_angler','ten_sessions','come_back_kid','blank_breaker',
+  // Venues
+  'three_venues','home_water','venue_best','new_water','tourist','regular_haunt',
+  // Time of day
+  'night_owl','dawn_patrol',
+  // Competitions
+  'competitor',
+  // Weather and moon
   'windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','full_moon','new_moon_fish','bluebird_day','dead_calm',
+  // Calendar / special days
   'public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'
 ];
 function cabinetOrderedBadgeDefs(){
