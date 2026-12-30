@@ -3795,12 +3795,6 @@ const COMPETITION_BADGE_DEFS = [
   {key:'comp_biggest_3rd', emoji:'🥉', name:'Biggest Third',      desc:'Third biggest single fish in a competition',      metric:'biggest_fish', place:3},
   {key:'here_for_beer',    emoji:'🍺', name:'Here for the Beer',  desc:"Fewest fish in a competition — you're here for the vibes, not the trophy"}
 ];
-const COMPETITION_BADGE_GROUPS = [
-  {label: 'Biggest Bag',  keys: ['comp_weight_1st','comp_weight_2nd','comp_weight_3rd']},
-  {label: 'Most Catches', keys: ['comp_catches_1st','comp_catches_2nd','comp_catches_3rd']},
-  {label: 'Biggest Fish', keys: ['comp_biggest_1st','comp_biggest_2nd','comp_biggest_3rd']},
-  {label: 'For the Vibes',keys: ['here_for_beer']}
-];
 
 // The uncommon species — catching one of these is a genuine achievement,
 // unlike carp which is routine on most SA dams
@@ -7389,7 +7383,7 @@ document.getElementById('sign-out-btn').addEventListener('click', async ()=>{
 // ---------- Data layer (backed by Supabase) ----------
 async function loadPeople(){
   try{
-    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,angler_page_enabled,angler_page_show_pbs,angler_page_show_venues,angler_page_show_photos,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo,kit_custom_categories,kit_hidden_categories&order=name.asc');
+    people = await sbGet('fishermen?select=id,name,dam,rods,competition,archived,likes,user_id,email,first_name,last_name,country,birth_year,birth_month,birth_day,parent_consent_at,is_admin,trophy_species,avatar_url,hide_from_directory,hide_catches_from_feed,allow_mates_share_catches,angler_page_enabled,angler_page_show_pbs,angler_page_show_venues,angler_page_show_photos,pb_carp_weight,pb_carp_photo,pb_barbel_weight,pb_barbel_photo,kit_custom_categories,kit_hidden_categories&order=name.asc');
     clearDbError();
     // Keep a local copy so the app still knows who everyone is when offline
     try{ localStorage.setItem('pk_fishing_people_cache', JSON.stringify(people)); }catch(e){}
@@ -19540,7 +19534,7 @@ async function openBadgeBookcase(personId){
   // sticky quick-jump nav, scrolling internally. Trophy Case: unchanged,
   // sized to fit the screen with no scrolling - it's a much shorter list.
   renderCabinet(el, fameDefs, byKey, 'Fins of Fame', personId, false, {perRow:3, px:64, font:9.5, groups: BADGE_CABINET_GROUPS});
-  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, {perRow:3, px:64, font:9.5, groups: COMPETITION_BADGE_GROUPS});
+  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, {perRow:3, px:64, font:9.5, hideLabels: true});
   renderBookcaseDots();
 }
 
@@ -19550,7 +19544,12 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
   opts = opts || {};
   const perRow = opts.perRow || 3, px = opts.px || 64, fs = opts.font || 9.5;
   const groups = opts.groups || null;
-  const nameH = Math.round(fs * 2.3);
+  const hideLabels = !!opts.hideLabels;
+  const nameH = hideLabels ? 0 : Math.round(fs * 2.3);
+  const nameHtml = b => hideLabels ? '' : ('<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#e8cda4;'
+    + 'text-shadow:0 1px 2px rgba(0,0,0,.85);min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>');
+  const lockedNameHtml = b => hideLabels ? '' : ('<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>');
+  const emptyNameHtml = hideLabels ? '' : ('<div style="margin-top:6px;min-height:' + nameH + 'px;"></div>');
   // The little spotlight only shines on a slot that actually holds a badge —
   // an unlit slot reads as empty shelf rather than something being hidden
   const shellOpen = (lit)=> '<div style="position:relative;height:100%;box-sizing:border-box;padding:12px 4px 8px;'
@@ -19575,7 +19574,7 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
           + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;" '
           + 'onerror="this.style.visibility=\'hidden\';">'
           + '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;">🔒</span></div>'
-          + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
+          + lockedNameHtml(b);
         cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-locked" data-badge-name="' + escapeHtml(b.name) + '" '
           + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
           + shellOpen(false) + inner + '</div></button></div>';
@@ -19596,8 +19595,7 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
           + 'onerror="this.outerHTML=\'<div style=&quot;width:' + (px - 6) + 'px;height:' + (px - 6) + 'px;margin:0 auto;border-radius:14px;'
           + 'background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:26px;&quot;>'
           + b.emoji + '</div>\';">'
-          + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#e8cda4;'
-          + 'text-shadow:0 1px 2px rgba(0,0,0,.85);min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
+          + nameHtml(b);
         const unclaimedDot = (!isComp && !e.claimed_at) ? '<span class="bookcase-unclaimed-dot" aria-hidden="true"></span>' : '';
         cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-badge" '
           + 'data-badge-key="' + b.key + '" data-badge-count="' + count + '" data-badge-when="' + escapeHtml(when) + '" '
@@ -19606,7 +19604,7 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
           + shellOpen(true) + unclaimedDot + inner + '</div></button></div>';
       }else{
         inner = '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
-          + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div>';
+          + emptyNameHtml;
         cells += '<div style="height:100%;' + borderR + '">' + shellOpen(false) + inner + '</div></div>';
       }
     });
@@ -19685,7 +19683,12 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
       + 'color:#3b2a0b;cursor:pointer;font-family:inherit;white-space:nowrap;">' + escapeHtml(g.label) + '</button>').join('')
     + '</div>' : '';
 
-  const fillsParent = groups && inPagedModal;
+  // fillsParent (not just "has groups") because the mobile modal's cabinet
+  // div is hard-coded to height:100% of a .modal-card with overflow:hidden
+  // (see dialog#badge-bookcase-modal rules above) - an ungrouped cabinet
+  // (e.g. Trophy Case) still needs its own internal scroll there, or content
+  // taller than the modal would get silently clipped instead of scrolling.
+  const fillsParent = inPagedModal;
   el.innerHTML =
     '<div style="border-radius:8px;overflow:hidden;border:1px solid #1d1009;'
     + 'box-shadow:0 18px 34px rgba(0,0,0,.5);background:' + CABINET_WOOD + ';'
@@ -19698,11 +19701,9 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
     + '<span style="font-family:Georgia,serif;font-weight:700;font-size:13px;letter-spacing:.13em;'
     + 'color:#3b2a0b;text-transform:uppercase;text-shadow:0 1px 0 rgba(255,255,255,.5);">' + escapeHtml(title) + '</span></div>'
     + '<div class="bookcase-earned-count" style="font-size:10.5px;color:#cda67c;margin-top:6px;"></div></div>'
-    + (groups
-      ? '<div class="bookcase-scroll" style="background:' + CABINET_WOOD + ';'
-        + (fillsParent ? 'flex:1;min-height:0;overflow-y:auto;' : '') + '">'
-        + navHtml + '<div style="padding:0 8px;" class="bookcase-shelves"></div></div>'
-      : '<div style="padding:0 8px;background:' + CABINET_WOOD + ';" class="bookcase-shelves"></div>')
+    + '<div class="bookcase-scroll" style="background:' + CABINET_WOOD + ';'
+      + (fillsParent ? 'flex:1;min-height:0;overflow-y:auto;' : '') + '">'
+      + navHtml + '<div style="padding:0 8px;" class="bookcase-shelves"></div></div>'
     + '<div style="height:15px;' + (fillsParent ? 'flex:0 0 auto;' : '') + 'background:linear-gradient(180deg,#8a5930 0%,#5c3a1e 40%,#2b1a0c 100%);'
     + 'box-shadow:0 -2px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,220,180,.35);"></div></div>';
 
@@ -25385,7 +25386,7 @@ async function deskShow(section){
       const data = await loadBookcaseData(myId);
       if(token !== deskToken) return;
       renderCabinet(pane.querySelector('#desk-cab-fame'), cabinetOrderedBadgeDefs(), data.byKey, 'Fins of Fame', myId, false, {perRow: 5, px: 72, font: 11, groups: BADGE_CABINET_GROUPS});
-      renderCabinet(pane.querySelector('#desk-cab-comp'), COMPETITION_BADGE_DEFS, data.compByKey, 'Trophy Case', myId, true, {perRow: 3, px: 72, font: 11, groups: COMPETITION_BADGE_GROUPS});
+      renderCabinet(pane.querySelector('#desk-cab-comp'), COMPETITION_BADGE_DEFS, data.compByKey, 'Trophy Case', myId, true, {perRow: 3, px: 72, font: 11, hideLabels: true});
     }catch(e){
       console.error('desk bookcase failed', e);
       if(token === deskToken) pane.innerHTML = '<div class="empty">Could not load your badges. Check your connection and try again.</div>';
