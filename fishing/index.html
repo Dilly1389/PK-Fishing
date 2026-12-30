@@ -1567,7 +1567,12 @@
             <label>Country</label>
             <select id="details-country"></select>
           </div>
-          <p class="pc-line muted" style="margin-top:-6px;margin-bottom:12px;">Name, surname, and country are private — only you can see them here, never shown publicly.</p>
+          <div class="field">
+            <label>Birthday</label>
+            <input type="date" id="details-birthday" style="max-width:220px;">
+            <p class="pc-line muted" style="margin-top:4px;">Used for your Birthday Catch badge. Only the day and month ever show to anyone else — the year is private.</p>
+          </div>
+          <p class="pc-line muted" style="margin-top:-6px;margin-bottom:12px;">Name, surname, country, and birthday are private — only you can see them here, never shown publicly.</p>
           <div class="field">
             <label>Email</label>
             <input type="email" maxlength="120" id="details-email" placeholder="you@example.com" autocomplete="pk-field-6" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -1756,13 +1761,6 @@
               <option value="mdy">Month first (Sept 17, 2026)</option>
               <option value="device">Match my device</option>
             </select>
-          </div>
-          <div class="field">
-            <label>Birthday</label>
-            <input type="date" id="birthday-input" style="max-width:220px;">
-            <button type="button" class="mini-btn" id="save-birthday-btn" style="margin-top:6px;">Save</button>
-            <div class="status" id="birthday-status"></div>
-            <p class="pc-line muted" style="margin-top:4px;">Only used for your Birthday Catch badge — the year isn't stored.</p>
           </div>
           <div id="sharing-prefs-wrap" style="display:none;">
             <p class="sub-heading">Privacy</p>
@@ -2449,7 +2447,7 @@
 <dialog id="complete-profile-modal" aria-label="Complete your profile">
   <div class="modal-card">
     <h3 style="margin-top:0;">Finish setting up your profile</h3>
-    <p class="pc-line muted" style="margin:0 0 14px;">We need your first and last name before you can keep using PK Fishing. This only takes a second.</p>
+    <p class="pc-line muted" style="margin:0 0 14px;">We need a few details before you can keep using PK Fishing. This only takes a second.</p>
     <div class="field">
       <label>First name</label>
       <input type="text" maxlength="60" id="complete-profile-first-name" placeholder="First name" autocomplete="given-name">
@@ -2457,6 +2455,10 @@
     <div class="field">
       <label>Last name</label>
       <input type="text" maxlength="60" id="complete-profile-last-name" placeholder="Last name" autocomplete="family-name">
+    </div>
+    <div class="field">
+      <label>Birthday</label>
+      <input type="date" id="complete-profile-birthday">
     </div>
     <button class="primary-btn" id="complete-profile-save">Save and continue</button>
     <div class="status" id="complete-profile-status"></div>
@@ -3735,8 +3737,33 @@ function weatherBadgeFlags(w){
 const SA_PUBLIC_HOLIDAYS = [
   [0,1], [2,21], [3,27], [4,1], [5,16], [7,9], [8,24], [11,16], [11,25], [11,26]
 ];
+// Good Friday and Family Day (SA's Easter Monday) move with Easter every
+// year - the anonymous Gregorian algorithm (Meeus/Jones/Butcher) computes
+// the real Easter Sunday for a given year rather than guessing a window.
+function easterSunday(year){
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19*a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2*e + 2*i - h - k) % 7;
+  const m = Math.floor((a + 11*h + 22*l) / 451);
+  const month = Math.floor((h + l - 7*m + 114) / 31);
+  const day = ((h + l - 7*m + 114) % 31) + 1;
+  return new Date(year, month - 1, day);
+}
 function isSAPublicHoliday(d){
-  return SA_PUBLIC_HOLIDAYS.some(([m,day])=> d.getMonth() === m && d.getDate() === day);
+  if(SA_PUBLIC_HOLIDAYS.some(([m,day])=> d.getMonth() === m && d.getDate() === day)) return true;
+  const easter = easterSunday(d.getFullYear());
+  const goodFriday = new Date(easter); goodFriday.setDate(easter.getDate() - 2);
+  const familyDay = new Date(easter); familyDay.setDate(easter.getDate() + 1);
+  const sameDate = (a,b)=> a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  return sameDate(d, goodFriday) || sameDate(d, familyDay);
 }
 // Solstice dates drift by a day year to year - a 3-day window around each
 // covers every year without needing real astronomical calculation.
@@ -6250,14 +6277,6 @@ function renderAccountArea(){
       const feedCb = document.getElementById('hide-catches-from-feed-pref');
       if(feedCb) feedCb.checked = !!(me && me.hide_catches_from_feed);
     }
-    const birthdayInput = document.getElementById('birthday-input');
-    if(birthdayInput){
-      const bdMyId = getMyFishermanId();
-      const bdMe = bdMyId ? people.find(p=>p.id===bdMyId) : null;
-      birthdayInput.value = (bdMe && bdMe.birth_month && bdMe.birth_day)
-        ? '2000-' + String(bdMe.birth_month).padStart(2,'0') + '-' + String(bdMe.birth_day).padStart(2,'0')
-        : '';
-    }
     const anglerPageCard = document.getElementById('angler-page-card');
     if(anglerPageCard){
       anglerPageCard.style.display = 'block';
@@ -6368,6 +6387,9 @@ function populateMyDetails(){
   document.getElementById('details-first-name').value = p.first_name || '';
   document.getElementById('details-last-name').value = p.last_name || '';
   document.getElementById('details-country').innerHTML = countryOptionsHtml(p.country || '');
+  document.getElementById('details-birthday').value = (p.birth_year && p.birth_month && p.birth_day)
+    ? p.birth_year + '-' + String(p.birth_month).padStart(2,'0') + '-' + String(p.birth_day).padStart(2,'0')
+    : '';
   document.getElementById('details-email').value = p.email || '';
   const avatarPreview = document.getElementById('details-avatar-preview');
   if(avatarPreview){
@@ -6497,15 +6519,24 @@ document.getElementById('details-save-btn').addEventListener('click', async ()=>
   const firstName = document.getElementById('details-first-name').value.trim();
   const lastName = document.getElementById('details-last-name').value.trim();
   const country = document.getElementById('details-country').value;
+  const birthdayVal = document.getElementById('details-birthday').value; // 'YYYY-MM-DD' or ''
   const email = document.getElementById('details-email').value.trim();
   const avatarInput = document.getElementById('details-avatar-input');
 
   if(!name){ st.textContent = 'Enter a display name.'; return; }
   st.textContent = 'Saving...';
   try{
+    let birthYear = null, birthMonth = null, birthDay = null;
+    if(birthdayVal){
+      const parts = birthdayVal.split('-');
+      birthYear = parseInt(parts[0], 10);
+      birthMonth = parseInt(parts[1], 10);
+      birthDay = parseInt(parts[2], 10);
+    }
     const patch = {
       name, email: email || null,
-      first_name: firstName || null, last_name: lastName || null, country: country || null
+      first_name: firstName || null, last_name: lastName || null, country: country || null,
+      birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay
     };
     if(avatarInput && avatarInput.files[0]){
       patch.avatar_url = await uploadPhoto(avatarInput.files[0], {maxDim: 900, quality: 0.85});
@@ -8238,31 +8269,6 @@ document.getElementById('save-sharing-pref-btn').addEventListener('click', async
     st.textContent = 'Could not save: ' + (e.message || 'unknown error');
   }
 });
-document.getElementById('save-birthday-btn').addEventListener('click', async ()=>{
-  const st = document.getElementById('birthday-status');
-  if(!isSignedIn()) return;
-  const myId = getMyFishermanId();
-  if(!myId) return;
-  const val = document.getElementById('birthday-input').value; // 'YYYY-MM-DD' or ''
-  let birthMonth = null, birthDay = null;
-  if(val){
-    const parts = val.split('-');
-    birthMonth = parseInt(parts[1], 10);
-    birthDay = parseInt(parts[2], 10);
-  }
-  st.textContent = 'Saving...';
-  try{
-    await sbPatch('fishermen', 'id=eq.'+myId, {birth_month: birthMonth, birth_day: birthDay});
-    const me = people.find(p=>p.id===myId);
-    if(me){ me.birth_month = birthMonth; me.birth_day = birthDay; }
-    st.textContent = 'Saved.';
-    setTimeout(()=> st.textContent='', 1200);
-  }catch(e){
-    console.error(e);
-    st.textContent = 'Could not save: ' + (e.message || 'unknown error');
-  }
-});
-
 // Maybes "Shareable Angler page" - the toggle shows/hides the sub-sections
 // and link live, before Save, so it's obvious what turning it on will
 // actually reveal rather than a silent setting.
@@ -20896,18 +20902,23 @@ async function setActivePerson(id){
   checkProfileCompletion();
 }
 
-// Accounts created before first/last name were required (or linked in some
-// other way that skipped it) get stopped here until they fill it in - a
-// modal with no closedby, so Escape/outside-click can't skip it.
+// Accounts created before first/last name (or birthday) were required - or
+// linked in some other way that skipped them - get stopped here until they
+// fill it in, a modal with no closedby, so Escape/outside-click can't skip it.
 function checkProfileCompletion(){
   if(!currentPerson) return;
   const modal = document.getElementById('complete-profile-modal');
-  if(currentPerson.firstName && currentPerson.lastName){
+  const p = people.find(x=>x.id===currentPersonId);
+  const hasBirthday = !!(p && p.birth_year && p.birth_month && p.birth_day);
+  if(currentPerson.firstName && currentPerson.lastName && hasBirthday){
     if(modal.open) modal.close();
     return;
   }
   document.getElementById('complete-profile-first-name').value = currentPerson.firstName || '';
   document.getElementById('complete-profile-last-name').value = currentPerson.lastName || '';
+  document.getElementById('complete-profile-birthday').value = hasBirthday
+    ? p.birth_year + '-' + String(p.birth_month).padStart(2,'0') + '-' + String(p.birth_day).padStart(2,'0')
+    : '';
   document.getElementById('complete-profile-status').textContent = '';
   if(!modal.open) modal.showModal();
 }
@@ -20915,17 +20926,20 @@ function checkProfileCompletion(){
 document.getElementById('complete-profile-save').addEventListener('click', async ()=>{
   const firstName = document.getElementById('complete-profile-first-name').value.trim();
   const lastName = document.getElementById('complete-profile-last-name').value.trim();
+  const birthdayVal = document.getElementById('complete-profile-birthday').value;
   const st = document.getElementById('complete-profile-status');
   if(!firstName){ st.textContent = 'Enter your first name.'; return; }
   if(!lastName){ st.textContent = 'Enter your last name.'; return; }
+  if(!birthdayVal){ st.textContent = 'Enter your birthday.'; return; }
   if(!currentPersonId){ st.textContent = 'No active profile - try signing in again.'; return; }
+  const [birthYear, birthMonth, birthDay] = birthdayVal.split('-').map(n=> parseInt(n,10));
   st.textContent = 'Saving...';
   try{
-    await sbPatch('fishermen', 'id=eq.'+currentPersonId, {first_name: firstName, last_name: lastName});
+    await sbPatch('fishermen', 'id=eq.'+currentPersonId, {first_name: firstName, last_name: lastName, birth_year: birthYear, birth_month: birthMonth, birth_day: birthDay});
     currentPerson.firstName = firstName;
     currentPerson.lastName = lastName;
     const p = people.find(x=>x.id===currentPersonId);
-    if(p){ p.first_name = firstName; p.last_name = lastName; }
+    if(p){ p.first_name = firstName; p.last_name = lastName; p.birth_year = birthYear; p.birth_month = birthMonth; p.birth_day = birthDay; }
     document.getElementById('complete-profile-modal').close();
   }catch(e){
     console.error(e);
@@ -21914,7 +21928,7 @@ function renderPrivacy(){
 
     <section class="card">
       <p class="sub-heading">2. What we collect</p>
-      <p class="pc-line"><b>Account information:</b> your email address, display name, and optionally your first name, surname, country and a profile photograph.</p>
+      <p class="pc-line"><b>Account information:</b> your email address, display name, and optionally your first name, surname, country, birthday (day, month and year) and a profile photograph. Birthday is used only to award the Birthday Catch badge when you log a catch on that date.</p>
       <p class="pc-line"><b>Fishing records:</b> catches and blanks you log, including species, weight, photographs, times, rigs, baits, hooks, distances and any notes you write.</p>
       <p class="pc-line"><b>Location information:</b> the GPS coordinates of a catch, and the coordinates of any venue you save, search for, or place on the map. Location is only captured when you log a catch or deliberately set a venue location.</p>
       <p class="pc-line"><b>Conditions:</b> weather and moon phase at the time of a catch, obtained from a third-party weather service using the coordinates described above.</p>
@@ -21932,6 +21946,7 @@ function renderPrivacy(){
       <p class="sub-heading">4. Who can see what</p>
       <p class="pc-line"><b>Private to you:</b> your venue locations and map pins, the GPS coordinates of your catches, your Local Knowledge notes, and your Session Logs. These are never shown to other users, and there is no public map of fishing spots. The one exception: if you share a trip plan and a mate approves the invite, they can see that venue's swim photo and Local Knowledge notes — never its coordinates — since they're going with you.</p>
       <p class="pc-line"><b>Visible to anglers who follow you:</b> your catches, photographs, species, weights, badges, Reel Records, and your display name and profile picture. This is the default for every account. If you don't want to be seen, you can turn this off yourself in Personal Preferences → Privacy: "Don't show my catches in the Feed" removes your catches from the Feed everywhere, including your own view of it, and "Hide me when other anglers search by name" stops you appearing in a name search (you can still be found by searching your exact email).</p>
+      <p class="pc-line"><b>Birthday:</b> private to you everywhere in the app except one place — the Birthday Catch badge's history shows the exact day and month a qualifying catch was logged, which is necessarily your actual birth day and month, to anyone who can view that badge. Your birth year is never shown to anyone, anywhere.</p>
       <p class="pc-line"><b>Visible to competition participants:</b> catches you tag to a competition appear in that competition's standings. If you share a spectator link, anyone holding that link can view those standings without signing in.</p>
       <p class="pc-line"><b>Angler page:</b> a separate, optional public page showing your display name, personal bests, the names of venues you've fished (never coordinates), and a photo album grouped by year. It is <b>off by default</b> and must be switched on by you in Personal Preferences → Privacy before it exists at all. Once on, each of the three sections (personal bests, venues, photos) can be turned off individually. Unlike everything else in this policy, this page is reachable by anyone with its link, with no PK Fishing account and no sign-in required.</p>
       <p class="pc-line"><b>Tackle:</b> items are private unless you share them with a specific angler, share your whole tackle box, or mark an item as shared with everyone.</p>
