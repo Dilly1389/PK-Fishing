@@ -4195,6 +4195,38 @@ function compSpeciesFilters(comp){
   if(comp && comp.fish_type_filter) return [comp.fish_type_filter];
   return [];
 }
+// Competitions group every carp variant (Common, Mirror, Leather, Grass)
+// under one "Carp" option rather than four separate checkboxes/boards,
+// since that's how SA competition weigh-ins actually talk about carp -
+// picking "Carp" restricts to, or boards, any of them together. Crucian
+// Carp stays its own species: it's a genuinely different, much smaller
+// fish, not what "carp" means in a competition context. This only affects
+// competition species restriction/leaderboards - Reel Records, trophy
+// species and PBs keep tracking each Carp variant separately.
+const COMPETITION_CARP_GROUP = ['Carp','Mirror Carp','Leather Carp','Grass Carp'];
+function competitionSpeciesMatches(fishType, filterSpecies){
+  if(fishType === filterSpecies) return true;
+  return filterSpecies === 'Carp' && COMPETITION_CARP_GROUP.includes(fishType);
+}
+function catchMatchesCompSpecies(fishType, compSpeciesList){
+  return compSpeciesList.some(sp=> competitionSpeciesMatches(fishType, sp));
+}
+// Species list for a competition's own checkboxes - same source each form
+// already used, just with the Carp variants collapsed into the one "Carp"
+// option (see COMPETITION_CARP_GROUP above).
+function competitionSpeciesOptions(list){
+  return list.filter(s=>{
+    const v = typeof s === 'string' ? s : s.v;
+    return v !== 'Mirror Carp' && v !== 'Leather Carp' && v !== 'Grass Carp';
+  }).map(s=>{
+    // The shared species lists label plain "Carp" as "Common Carp" to tell
+    // it apart from Mirror/Leather/Grass Carp elsewhere in the app - but
+    // here it now stands for all of them grouped together, so relabel just
+    // this one entry rather than mislead with "Common Carp".
+    if(typeof s !== 'string' && s.v === 'Carp') return {v:'Carp', l:'Carp'};
+    return s;
+  });
+}
 // Checkbox list for a competition's species restriction - same list source each form already
 // used (country-specific for create, the full global list for edit), just rendered as
 // checkboxes instead of a single <select> so more than one can be picked.
@@ -23413,7 +23445,7 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   // A catch the organiser rejected after checking it doesn't count
   rows = rows.filter(c=> c.verification_status !== 'rejected');
   const compSpecies = compSpeciesFilters(comp);
-  if(compSpecies.length) rows = rows.filter(c=>compSpecies.includes(c.fish_type));
+  if(compSpecies.length) rows = rows.filter(c=>catchMatchesCompSpecies(c.fish_type, compSpecies));
   const byFisherman = {};
   rows.forEach(c=>{
     if(!byFisherman[c.fisherman_id]) byFisherman[c.fisherman_id] = {totalWeight:0, count:0, biggest:0};
@@ -23432,7 +23464,7 @@ async function computeCompetitionLeaderboard(comp, participantIds){
   if(comp.metric === 'biggest_fish' && compSpecies.length > 1){
     boards = compSpecies.map(sp=>{
       const bySpecies = {};
-      rows.filter(c=>c.fish_type===sp).forEach(c=>{
+      rows.filter(c=>competitionSpeciesMatches(c.fish_type, sp)).forEach(c=>{
         if(!bySpecies[c.fisherman_id] || (c.weight||0) > bySpecies[c.fisherman_id]) bySpecies[c.fisherman_id] = (c.weight||0);
       });
       const spStats = Object.keys(bySpecies).map(fid=>{
@@ -23616,7 +23648,7 @@ async function estimateCompetitionStanding(compId, entry){
     const comp = rows[0];
     if(!comp) return null;
     const compSpecies = compSpeciesFilters(comp);
-    if(compSpecies.length && !compSpecies.includes(entry.type)) return null; // wouldn't count toward this competition anyway
+    if(compSpecies.length && !catchMatchesCompSpecies(entry.type, compSpecies)) return null; // wouldn't count toward this competition anyway
     if(comp.metric === 'biggest_fish' && compSpecies.length > 1) return null; // per-species boards, no single rank
     const { stats } = await computeCompetitionLeaderboard(comp, []);
     const mine = stats.find(s=>s.id===myId) || {id: myId, name: 'You', totalWeight:0, count:0, biggest:0};
@@ -23749,7 +23781,7 @@ function renderCompetitionEditForm(comp, containerEl){
     </div>
     <div class="field">
       <label>Species (optional) — leave none checked for any species</label>
-      <div class="comp-edit-fishtype" style="max-height:200px;overflow-y:auto;">${speciesCheckboxesHtml(ALL_TROPHY_SPECIES, compSpeciesFilters(comp), 'comp-edit-fishtype-cb')}</div>
+      <div class="comp-edit-fishtype" style="max-height:200px;overflow-y:auto;">${speciesCheckboxesHtml(competitionSpeciesOptions(ALL_TROPHY_SPECIES), compSpeciesFilters(comp), 'comp-edit-fishtype-cb')}</div>
     </div>
     <p class="sub-heading">Proof for each catch</p>
     ${isPro() ? '' : '<p class="pc-line muted">Compulsory photos are a Pro organiser tool. Existing rules stay as they are.</p>'}
@@ -23949,7 +23981,7 @@ async function renderCompetitions(){
     const fishtypeSel = document.getElementById('competition-fishtype');
     if(fishtypeSel && !fishtypeSel.childElementCount){
       const me = people.find(p=>p.user_id === session.user.id);
-      fishtypeSel.innerHTML = speciesCheckboxesHtml(getAllSpeciesFor(me), [], 'competition-fishtype-cb');
+      fishtypeSel.innerHTML = speciesCheckboxesHtml(competitionSpeciesOptions(getAllSpeciesFor(me)), [], 'competition-fishtype-cb');
     }
     const clubSel = document.getElementById('competition-club-select');
     if(clubSel){
@@ -24310,7 +24342,7 @@ async function openCompetitionDetail(comp, anglerId){
       return;
     }
     const angSpecies = compSpeciesFilters(comp);
-    if(angSpecies.length) catches = catches.filter(c=> angSpecies.includes(c.type));
+    if(angSpecies.length) catches = catches.filter(c=> catchMatchesCompSpecies(c.type, angSpecies));
     // Cross-angler, so only computed for the organiser - a regular angler
     // has no business seeing which of some other angler's catches matched.
     const dupMap = canVerify ? await findCompetitionPhotoDuplicates(comp.id) : {};
@@ -25099,7 +25131,7 @@ async function renderSpectatorCatches(comp){
     let rows = await sbGet('catches?select=id,fisherman_id,fish_type,weight,time,has_known_time,verification_status,photos,photo_labels&caught=eq.true&competition_id=eq.' + comp.id + '&order=time.desc');
     rows = rows.filter(c => c.verification_status !== 'rejected');
     const specSpecies = compSpeciesFilters(comp);
-    if(specSpecies.length) rows = rows.filter(c => specSpecies.includes(c.fish_type));
+    if(specSpecies.length) rows = rows.filter(c => catchMatchesCompSpecies(c.fish_type, specSpecies));
     specState.catches = rows;
     renderSpectatorDetails();
     const big = rows.reduce((m, c) => (!m || (c.weight || 0) > (m.weight || 0)) ? c : m, null);
