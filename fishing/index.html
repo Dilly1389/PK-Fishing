@@ -3532,12 +3532,18 @@ const BADGE_DEFS = [
    test: s=> s.catchCount >= 100},
   {key:'first_blank',    emoji:'🫥', name:'Blanked',           desc:'Fished a whole session without a single fish — it happens',
    count: s=> s.blankSessionCount},
+  {key:'honest_angler',  emoji:'📔', name:'Honest Angler',     desc:'Logged 10 blank sessions — honesty counts too',
+   test: s=> s.honestAnglerQualifies},
   {key:'ten_kg',         emoji:'🐋', name:'Double Digits',     desc:'Landed a fish over 10kg',
    count: s=> s.tenKgCount},
+  {key:'trio',           emoji:'3️⃣', name:'Trio',              desc:'Caught 3 different species',
+   test: s=> s.trioQualifies},
   {key:'five_species',   emoji:'🐟', name:'Mixed Bag',         desc:'Caught 5 different species',
    test: s=> s.speciesCount >= 5},
   {key:'night_owl',      emoji:'🦉', name:'Night Owl',         desc:'Caught a fish between midnight and 6am',
    count: s=> s.nightCatchCount},
+  {key:'dawn_patrol',    emoji:'🌅', name:'Dawn Patrol',       desc:'Caught a fish between 5am and 7am',
+   count: s=> s.dawnPatrolCount},
   {key:'full_moon',      emoji:'🌕', name:'Full Moon Fish',    desc:'Caught a fish on a full moon',
    count: s=> s.fullMoonCatchCount},
   {key:'ten_sessions',   emoji:'⏱️', name:'Regular',           desc:'Fished 10 sessions',
@@ -3550,10 +3556,14 @@ const BADGE_DEFS = [
    count: s=> s.venueBestCount},
   {key:'new_water',      emoji:'🧭', name:'New Water',         desc:'Fished a venue for the first time',
    count: s=> s.newWaterCount},
+  {key:'tourist',        emoji:'🗺️', name:'Tourist',           desc:'Fished 6 different venues',
+   test: s=> s.touristQualifies},
   {key:'regular_haunt',  emoji:'📅', name:'Regular Haunt',     desc:'Fished the same venue 3 times within 30 days',
    test: s=> s.regularHauntQualifies},
   {key:'come_back_kid',  emoji:'🔄', name:'Come Back Kid',     desc:'Caught a fish right after two blank sessions in a row',
    count: s=> s.comeBackKidCount},
+  {key:'blank_breaker',  emoji:'🔓', name:'Blank Breaker',     desc:'Caught a fish right after a single blank session',
+   count: s=> s.blankBreakerCount},
   {key:'competitor',     emoji:'🏆', name:'Competitor',        desc:'Took part in a competition',
    count: s=> s.competitionCount},
   {key:'grand_slam',     emoji:'🎖️', name:'Grand Slam',        desc:'Caught every species in your Reel Records',
@@ -3604,9 +3614,9 @@ const BADGE_DEFS = [
 // sessions, then weather. Any badge missing from this list goes on the end.
 const BADGE_CABINET_ORDER = [
   'first_catch','catch_10','catch_50','catch_100','ten_kg','beat_your_best',
-  'five_species','grand_slam','rare_catch',
-  'first_blank','ten_sessions','three_venues','home_water','venue_best','new_water','regular_haunt','come_back_kid',
-  'night_owl','competitor',
+  'trio','five_species','grand_slam','rare_catch',
+  'first_blank','honest_angler','ten_sessions','three_venues','home_water','venue_best','new_water','tourist','regular_haunt','come_back_kid','blank_breaker',
+  'night_owl','dawn_patrol','competitor',
   'windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','full_moon','new_moon_fish','bluebird_day','dead_calm',
   'public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'
 ];
@@ -3622,6 +3632,10 @@ function cabinetOrderedBadgeDefs(){
 // nobody's years-old catch history should suddenly unlock a badge that
 // didn't exist when they made it. Every older badge is unaffected.
 const NEW_BADGE_LAUNCH_TS = Date.parse('2026-12-29T00:00:00');
+
+// Same no-backlog reasoning, second batch: trio, honest_angler, dawn_patrol,
+// tourist, blank_breaker only count catches/sessions from 30 Dec 2026 on.
+const NEW_BADGE_LAUNCH_TS_2 = Date.parse('2026-12-30T00:00:00');
 
 // Where each weather badge kicks in. Change a number here and the badges
 // follow; they are judged when the badge check runs, so old catches are
@@ -7630,7 +7644,7 @@ function refreshCompetitionForm(){
     if(!pro) cb.checked = false;
   });
 }
-const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','night_owl','full_moon','grand_slam','rare_catch','new_moon_fish','bluebird_day','dead_calm','public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'];
+const PRO_BADGE_KEYS = ['windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','night_owl','dawn_patrol','full_moon','grand_slam','rare_catch','new_moon_fish','bluebird_day','dead_calm','public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'];
 function isMyFishermanId(id){
   const mine = (session && session.user) ? people.find(p=>p.user_id===session.user.id) : null;
   return !!(mine && id && mine.id === id);
@@ -16263,6 +16277,9 @@ async function computeBadgeStats(fishermanId){
   // See NEW_BADGE_LAUNCH_TS - the 13 newest badges only look at this slice
   const caughtSinceLaunch = caught.filter(c=> c.time >= NEW_BADGE_LAUNCH_TS);
   const catchesSinceLaunch = catches.filter(c=> c.time >= NEW_BADGE_LAUNCH_TS);
+  // See NEW_BADGE_LAUNCH_TS_2 - trio/honest_angler/dawn_patrol/tourist/blank_breaker
+  const caughtSinceLaunch2 = caught.filter(c=> c.time >= NEW_BADGE_LAUNCH_TS_2);
+  const catchesSinceLaunch2 = catches.filter(c=> c.time >= NEW_BADGE_LAUNCH_TS_2);
   const stats = {
     catchCount: caught.length,
     blankCount: catches.filter(c=>!c.caught).length,
@@ -16281,6 +16298,15 @@ async function computeBadgeStats(fishermanId){
     leapDayCatchCount: caughtSinceLaunch.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 1 && d.getDate() === 29; }).length,
     friday13thCatchCount: caughtSinceLaunch.filter(c=>{ const d = new Date(c.time); return d.getDate() === 13 && d.getDay() === 5; }).length,
     birthdayCatchCount: 0,
+    trioQualifies: new Set(caughtSinceLaunch2.map(c=>c.type).filter(Boolean)).size >= 3,
+    dawnPatrolCount: caughtSinceLaunch2.filter(c=>{
+      if(c.hasKnownTime === false) return false;
+      const h = new Date(c.time).getHours();
+      return h >= 5 && h < 7;
+    }).length,
+    touristQualifies: new Set(catchesSinceLaunch2.map(c=>c.venueId).filter(Boolean)).size >= 6,
+    honestAnglerQualifies: false,
+    blankBreakerCount: 0,
     // "Fished 3 venues", not "caught at 3 venues" - a blank session still
     // counts, so this reads from every logged entry, not just the catches.
     // Competitor stays caught-only on purpose: taking part only counts once
@@ -16401,6 +16427,28 @@ async function computeBadgeStats(fishermanId){
         blankStreak++;
       }
     });
+
+    // Honest Angler / Blank Breaker only look at sessions from
+    // NEW_BADGE_LAUNCH_TS_2 on - same no-backlog reasoning as above.
+    const sessionsSinceLaunch2 = sessions.filter(s=> new Date(s.started_at).getTime() >= NEW_BADGE_LAUNCH_TS_2);
+
+    // Honest Angler — total blank sessions logged, not a running count like
+    // "Blanked" above, a one-off milestone for reaching 10 of them.
+    stats.honestAnglerQualifies = sessionsSinceLaunch2.filter(s=> s.ended_at && !caughtSessionIds.has(s.id)).length >= 10;
+
+    // Blank Breaker — a catch right after exactly ONE blank session, not
+    // two or more (that's Come Back Kid instead, so the two never fire on
+    // the same moment).
+    let blankStreak2 = 0;
+    sessionsSinceLaunch2.slice().sort((a,b)=> new Date(a.started_at) - new Date(b.started_at)).forEach(s=>{
+      const hadCatch = caughtSessionIds.has(s.id);
+      if(hadCatch){
+        if(blankStreak2 === 1) stats.blankBreakerCount++;
+        blankStreak2 = 0;
+      }else if(s.ended_at){
+        blankStreak2++;
+      }
+    });
   }catch(e){ console.error(e); }
   return stats;
 }
@@ -16455,6 +16503,13 @@ async function computeBadgeEvents(fishermanId){
       if(weatherEvents[k]) add(k, c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     });
 
+    // Dawn Patrol has its own, later launch cutoff (NEW_BADGE_LAUNCH_TS_2),
+    // so it's checked independently of the early return just below.
+    if(c.time >= NEW_BADGE_LAUNCH_TS_2 && c.hasKnownTime !== false){
+      const dh = new Date(c.time).getHours();
+      if(dh >= 5 && dh < 7) add('dawn_patrol', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    }
+
     // From here down: the 13 newest badges (see NEW_BADGE_LAUNCH_TS) -
     // only a catch from launch day on can trigger one of these events.
     if(c.time < NEW_BADGE_LAUNCH_TS) return;
@@ -16485,6 +16540,24 @@ async function computeBadgeEvents(fishermanId){
     if(!c.type) continue;
     seenSpecies.add(c.type);
     if(seenSpecies.size === 5){ add('five_species', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)}); break; }
+  }
+
+  // Trio — same idea as Mixed Bag, threshold 3, only counting species from
+  // NEW_BADGE_LAUNCH_TS_2 on.
+  const seenSpeciesTrio = new Set();
+  for(const c of caught){
+    if(c.time < NEW_BADGE_LAUNCH_TS_2 || !c.type) continue;
+    seenSpeciesTrio.add(c.type);
+    if(seenSpeciesTrio.size === 3){ add('trio', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)}); break; }
+  }
+
+  // Tourist — same idea as Explorer, threshold 6, only counting venues from
+  // NEW_BADGE_LAUNCH_TS_2 on.
+  const seenVenuesTourist = new Set();
+  for(const c of allCatches){
+    if(c.time < NEW_BADGE_LAUNCH_TS_2 || !c.venueId) continue;
+    seenVenuesTourist.add(c.venueId);
+    if(seenVenuesTourist.size === 6){ add('tourist', c.time, {species:c.type || null, weight:c.weight || null, catch_id:c.id, venue_name:venueOf(c)}); break; }
   }
 
   // Explorer — the entry (catch or blank) that introduced the 3rd distinct
@@ -16592,6 +16665,30 @@ async function computeBadgeEvents(fishermanId){
         blankStreak = 0;
       }else if(s.ended_at){
         blankStreak++;
+      }
+    });
+
+    // Honest Angler / Blank Breaker have their own, later launch cutoff.
+    const sessionsSinceLaunch2 = sessions.filter(s=> new Date(s.started_at).getTime() >= NEW_BADGE_LAUNCH_TS_2);
+
+    // Honest Angler — the 10th blank session logged, a one-off milestone
+    let blankTally = 0;
+    sessionsSinceLaunch2.forEach(s=>{
+      if(s.ended_at && !caughtSessionIds.has(s.id)){
+        blankTally++;
+        if(blankTally === 10) add('honest_angler', s.ended_at, {venue_name:s.venue_name, session_id:s.id});
+      }
+    });
+
+    // Blank Breaker — a catch right after exactly one blank session
+    let blankStreak2 = 0;
+    sessionsSinceLaunch2.forEach(s=>{
+      const hadCatch = caughtSessionIds.has(s.id);
+      if(hadCatch){
+        if(blankStreak2 === 1) add('blank_breaker', s.started_at, {venue_name:s.venue_name, session_id:s.id});
+        blankStreak2 = 0;
+      }else if(s.ended_at){
+        blankStreak2++;
       }
     });
   }catch(e){ console.error('session-based badge replay failed', e); }
