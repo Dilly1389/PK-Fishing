@@ -782,7 +782,8 @@
   dialog#session-complete-modal #session-complete-done-btn{display:none;}
   /* The cabinet sizes itself to fit without scrolling (see fitCabinetOpts
      in JS) - overflow:hidden here is the safety net, not the mechanism. */
-  dialog#badge-bookcase-modal .modal-card{overflow:hidden;}
+  dialog#badge-bookcase-modal .modal-card{overflow:hidden;display:flex;flex-direction:column;}
+  dialog#badge-bookcase-modal #badge-bookcase-pages{flex:1;min-height:0;}
   /* Weather is a quick lookup, not a destination - a bottom sheet anchored
      to the bottom of the screen, not a centered card, so whatever page
      you opened it from (Home, a session) still feels present behind it. */
@@ -2775,8 +2776,8 @@
     <!-- Two cabinets side by side, swiped horizontally. Scroll snapping
          does the work — no JS gesture handling needed. -->
     <div id="badge-bookcase-pages" style="display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:14px;scrollbar-width:none;-ms-overflow-style:none;">
-      <div style="flex:0 0 100%;scroll-snap-align:center;"><div id="badge-bookcase-cabinet"></div></div>
-      <div style="flex:0 0 100%;scroll-snap-align:center;"><div id="badge-bookcase-cabinet-comp"></div></div>
+      <div style="flex:0 0 100%;scroll-snap-align:center;height:100%;"><div id="badge-bookcase-cabinet" style="height:100%;"></div></div>
+      <div style="flex:0 0 100%;scroll-snap-align:center;height:100%;"><div id="badge-bookcase-cabinet-comp" style="height:100%;"></div></div>
     </div>
     <div id="badge-bookcase-dots" style="display:flex;gap:7px;justify-content:center;padding:12px 0 2px;"></div>
     <p class="pc-line muted" style="text-align:center;">The empty slots are still a mystery — no hints here, you'll only find out what they are by earning them.</p>
@@ -3610,26 +3611,20 @@ const BADGE_DEFS = [
    count: s=> s.friday13thCatchCount}
 ];
 
-// Shelf order in the Fins of Fame cabinet: catches, then variety, then
-// sessions, then weather. Any badge missing from this list goes on the end.
-const BADGE_CABINET_ORDER = [
-  // Catch milestones
-  'first_catch','catch_10','catch_50','catch_100','ten_kg','beat_your_best',
-  // Species variety
-  'trio','five_species','grand_slam','rare_catch',
-  // Sessions (how often, and bouncing back from blanks)
-  'first_blank','honest_angler','ten_sessions','come_back_kid','blank_breaker',
-  // Venues
-  'three_venues','home_water','venue_best','new_water','tourist','regular_haunt',
-  // Time of day
-  'night_owl','dawn_patrol',
-  // Competitions
-  'competitor',
-  // Weather and moon
-  'windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','full_moon','new_moon_fish','bluebird_day','dead_calm',
-  // Calendar / special days
-  'public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch'
+// Shelf order in the Fins of Fame cabinet, grouped into labelled sections -
+// single source of truth for both the shelf order and the cabinet's quick-
+// jump category nav. Any badge missing from every group's keys goes on the end.
+const BADGE_CABINET_GROUPS = [
+  {label: 'Milestones', keys: ['first_catch','catch_10','catch_50','catch_100','ten_kg','beat_your_best']},
+  {label: 'Species',    keys: ['trio','five_species','grand_slam','rare_catch']},
+  {label: 'Sessions',   keys: ['first_blank','honest_angler','ten_sessions','come_back_kid','blank_breaker']},
+  {label: 'Venues',     keys: ['three_venues','home_water','venue_best','new_water','tourist','regular_haunt']},
+  {label: 'Time of day',keys: ['night_owl','dawn_patrol']},
+  {label: 'Competitions',keys: ['competitor']},
+  {label: 'Weather',    keys: ['windmaster','pressure_shift','rainmaker','heatwave','frosty','foul_weather','full_moon','new_moon_fish','bluebird_day','dead_calm']},
+  {label: 'Calendar',   keys: ['public_holiday_catch','birthday_catch','solstice_catch','leap_day_catch','friday_13th_catch']}
 ];
+const BADGE_CABINET_ORDER = BADGE_CABINET_GROUPS.flatMap(g=> g.keys);
 function cabinetOrderedBadgeDefs(){
   const rank = k=>{ const i = BADGE_CABINET_ORDER.indexOf(k); return i === -1 ? BADGE_CABINET_ORDER.length : i; };
   return BADGE_DEFS.slice().sort((a,b)=> rank(a.key) - rank(b.key));
@@ -19349,7 +19344,10 @@ async function openBadgeBookcase(personId){
   const {byKey, compByKey} = await loadBookcaseData(personId);
 
   const fameDefs = cabinetOrderedBadgeDefs();
-  renderCabinet(el, fameDefs, byKey, 'Fins of Fame', personId, false, fitCabinetOpts(fameDefs.length));
+  // Fins of Fame: normal-sized badges, grouped into labelled sections with a
+  // sticky quick-jump nav, scrolling internally. Trophy Case: unchanged,
+  // sized to fit the screen with no scrolling - it's a much shorter list.
+  renderCabinet(el, fameDefs, byKey, 'Fins of Fame', personId, false, {perRow:3, px:64, font:9.5, groups: BADGE_CABINET_GROUPS});
   renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, fitCabinetOpts(COMPETITION_BADGE_DEFS.length));
   renderBookcaseDots();
 }
@@ -19359,6 +19357,7 @@ async function openBadgeBookcase(personId){
 function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
   opts = opts || {};
   const perRow = opts.perRow || 3, px = opts.px || 64, fs = opts.font || 9.5;
+  const groups = opts.groups || null;
   const nameH = Math.round(fs * 2.3);
   // The little spotlight only shines on a slot that actually holds a badge —
   // an unlit slot reads as empty shelf rather than something being hidden
@@ -19370,112 +19369,167 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
       + 'background:radial-gradient(ellipse at 50% 0%, rgba(255,205,135,.30), rgba(255,205,135,0) 72%);'
       + 'pointer-events:none;"></div>' : '');
 
-  let cells = '';
   let earnedCount = 0;
-  defs.forEach((b, i)=>{
-    const e = byKey[b.key];
-    const borderR = (i % perRow === perRow - 1) ? '' : 'border-right:1px solid rgba(0,0,0,.62);';
-    let inner;
-    if(e && e.locked){
-      inner = '<div style="position:relative;width:' + px + 'px;margin:0 auto;"><img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="" '
-        + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;" '
-        + 'onerror="this.style.visibility=\'hidden\';">'
-        + '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;">🔒</span></div>'
-        + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
-      cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-locked" data-badge-name="' + escapeHtml(b.name) + '" '
-        + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
-        + shellOpen(false) + inner + '</div></button></div>';
-    }else if(e){
-      earnedCount++;
-      const count = isComp ? e.count : (e.earn_count || 1);
-      const whenSrc = isComp ? e.latest : e.earned_at;
-      const when = new Date(whenSrc).toLocaleDateString(dateLocale(), {month:'short', year:'numeric'});
-      const bubble = count > 1
-        ? '<span style="position:absolute;top:8px;right:10px;background:var(--dam);color:#fff;'
-          + 'border:2px solid #2a1a0d;border-radius:999px;min-width:20px;height:20px;display:inline-flex;'
-          + 'align-items:center;justify-content:center;font-size:10px;font-weight:700;padding:0 3px;z-index:2;">'
-          + count + '</span>'
-        : '';
-      inner = bubble
-        + '<img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="' + escapeHtml(b.name) + '" '
-        + 'style="width:' + px + 'px;height:auto;display:block;margin:0 auto;filter:drop-shadow(0 5px 6px rgba(0,0,0,.75));" '
-        + 'onerror="this.outerHTML=\'<div style=&quot;width:' + (px - 6) + 'px;height:' + (px - 6) + 'px;margin:0 auto;border-radius:14px;'
-        + 'background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:26px;&quot;>'
-        + b.emoji + '</div>\';">'
-        + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#e8cda4;'
-        + 'text-shadow:0 1px 2px rgba(0,0,0,.85);min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
-      cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-badge" '
-        + 'data-badge-key="' + b.key + '" data-badge-count="' + count + '" data-badge-when="' + escapeHtml(when) + '" '
-        + 'data-badge-comp="' + (isComp ? '1' : '') + '" '
-        + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
-        + shellOpen(true) + inner + '</div></button></div>';
-    }else{
-      inner = '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
-        + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div>';
-      cells += '<div style="height:100%;' + borderR + '">' + shellOpen(false) + inner + '</div></div>';
+  // Builds the DOM nodes for one ordered slice of defs - shared by the flat
+  // (ungrouped) path and by each group's own slice when groups is set
+  function buildNodes(list){
+    let cells = '';
+    list.forEach((b, i)=>{
+      const e = byKey[b.key];
+      const borderR = (i % perRow === perRow - 1) ? '' : 'border-right:1px solid rgba(0,0,0,.62);';
+      let inner;
+      if(e && e.locked){
+        inner = '<div style="position:relative;width:' + px + 'px;margin:0 auto;"><img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="" '
+          + 'style="width:' + px + 'px;height:auto;display:block;filter:grayscale(1) brightness(.55);opacity:.55;" '
+          + 'onerror="this.style.visibility=\'hidden\';">'
+          + '<span style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:22px;">🔒</span></div>'
+          + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#a88e6a;min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
+        cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-locked" data-badge-name="' + escapeHtml(b.name) + '" '
+          + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
+          + shellOpen(false) + inner + '</div></button></div>';
+      }else if(e){
+        earnedCount++;
+        const count = isComp ? e.count : (e.earn_count || 1);
+        const whenSrc = isComp ? e.latest : e.earned_at;
+        const when = new Date(whenSrc).toLocaleDateString(dateLocale(), {month:'short', year:'numeric'});
+        const bubble = count > 1
+          ? '<span style="position:absolute;top:8px;right:10px;background:var(--dam);color:#fff;'
+            + 'border:2px solid #2a1a0d;border-radius:999px;min-width:20px;height:20px;display:inline-flex;'
+            + 'align-items:center;justify-content:center;font-size:10px;font-weight:700;padding:0 3px;z-index:2;">'
+            + count + '</span>'
+          : '';
+        inner = bubble
+          + '<img src="' + badgeImageSrc(b.key) + '?v=' + BADGE_ASSET_VERSION + '" alt="' + escapeHtml(b.name) + '" '
+          + 'style="width:' + px + 'px;height:auto;display:block;margin:0 auto;filter:drop-shadow(0 5px 6px rgba(0,0,0,.75));" '
+          + 'onerror="this.outerHTML=\'<div style=&quot;width:' + (px - 6) + 'px;height:' + (px - 6) + 'px;margin:0 auto;border-radius:14px;'
+          + 'background:var(--dam);display:flex;align-items:center;justify-content:center;font-size:26px;&quot;>'
+          + b.emoji + '</div>\';">'
+          + '<div style="margin-top:6px;font-size:' + fs + 'px;line-height:1.2;text-align:center;color:#e8cda4;'
+          + 'text-shadow:0 1px 2px rgba(0,0,0,.85);min-height:' + nameH + 'px;">' + escapeHtml(b.name) + '</div>';
+        cells += '<div style="height:100%;' + borderR + '"><button type="button" class="bookcase-badge" '
+          + 'data-badge-key="' + b.key + '" data-badge-count="' + count + '" data-badge-when="' + escapeHtml(when) + '" '
+          + 'data-badge-comp="' + (isComp ? '1' : '') + '" '
+          + 'style="display:block;width:100%;height:100%;background:none;border:none;padding:0;cursor:pointer;font-family:inherit;">'
+          + shellOpen(true) + inner + '</div></button></div>';
+      }else{
+        inner = '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
+          + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div>';
+        cells += '<div style="height:100%;' + borderR + '">' + shellOpen(false) + inner + '</div></div>';
+      }
+    });
+    const holder = document.createElement('div');
+    holder.innerHTML = cells;
+    return Array.from(holder.children);
+  }
+
+  const makeFiller = ()=>{
+    const filler = document.createElement('div');
+    filler.style.cssText = 'height:100%;border-right:1px solid rgba(0,0,0,.62);';
+    // Deliberately without the top light wash the real niches have —
+    // nothing is displayed here, so there's nothing to light
+    filler.innerHTML = '<div style="position:relative;height:100%;box-sizing:border-box;padding:12px 4px 8px;'
+      + 'background:linear-gradient(180deg,#2a1a0d 0%,#3a2513 70%,#2a1a0d 100%);'
+      + 'box-shadow:inset 0 5px 10px rgba(0,0,0,.82), inset 0 -4px 8px rgba(0,0,0,.5),'
+      + 'inset 4px 0 8px rgba(0,0,0,.45), inset -4px 0 8px rgba(0,0,0,.45);">'
+      + '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
+      + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div></div>';
+    return filler;
+  };
+  // Pads a shelf when its badge count doesn't divide evenly, so it reads as
+  // an empty part of the cabinet rather than a hole in it, then lays the
+  // padded list out as rows of perRow into container.
+  function padAndRow(nodes, container){
+    const remainder = nodes.length % perRow;
+    if(remainder){
+      if(remainder === 1 && perRow === 3){
+        // A single badge stranded alone sits centred, blank panel either
+        // side, rather than looking like the row is missing two
+        const only = nodes.pop();
+        only.style.borderRight = '1px solid rgba(0,0,0,.62)';
+        nodes.push(makeFiller(), only, makeFiller());
+      }else{
+        for(let k = 0; k < perRow - remainder; k++) nodes.push(makeFiller());
+      }
+      const tail = nodes[nodes.length - 1];
+      if(tail) tail.style.borderRight = 'none';
     }
-  });
+    for(let i = 0; i < nodes.length; i += perRow){
+      const row = document.createElement('div');
+      row.style.display = 'grid';
+      row.style.gridTemplateColumns = 'repeat(' + perRow + ',1fr)';
+      nodes.slice(i, i + perRow).forEach(n=> row.appendChild(n));
+      container.appendChild(row);
+      const b = document.createElement('div');
+      b.style.cssText = 'height:10px;background:linear-gradient(180deg,#9c6737 0%,#7a4f28 30%,#4f321a 75%,#33200f 100%);'
+        + 'box-shadow:0 5px 11px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,225,185,.45);';
+      container.appendChild(b);
+    }
+  }
+
+  // Grouped layout (Fins of Fame): a sticky quick-jump nav pinned under the
+  // golden plate, scrolling beneath it - badges stay a normal, legible size
+  // rather than shrinking to force everything onto one screen. Ungrouped
+  // layout (Trophy Case): unchanged, sized to fit with no scrolling, since
+  // it's a much shorter list and category navigation buys nothing there.
+  const navHtml = groups ? '<div class="bookcase-nav" style="position:sticky;top:0;z-index:2;display:flex;'
+    + 'flex-wrap:wrap;gap:6px;padding:8px 8px;background:' + CABINET_WOOD + ';'
+    + 'box-shadow:0 2px 6px rgba(0,0,0,.4);">'
+    + groups.map((g,i)=> '<button type="button" class="bookcase-nav-btn" data-group-idx="' + i + '" '
+      + 'style="background:linear-gradient(180deg,#fbeec2 0%,#d4b06a 38%,#8e6a2c 64%,#e3c68c 100%);'
+      + 'border:1px solid #6b4d1e;border-radius:999px;padding:4px 10px;font-size:10.5px;font-weight:700;'
+      + 'color:#3b2a0b;cursor:pointer;font-family:inherit;white-space:nowrap;">' + escapeHtml(g.label) + '</button>').join('')
+    + '</div>' : '';
 
   el.innerHTML =
     '<div style="border-radius:8px;overflow:hidden;border:1px solid #1d1009;'
-    + 'box-shadow:0 18px 34px rgba(0,0,0,.5);background:' + CABINET_WOOD + ';">'
+    + 'box-shadow:0 18px 34px rgba(0,0,0,.5);background:' + CABINET_WOOD + ';'
+    + (groups ? 'display:flex;flex-direction:column;height:100%;' : '') + '">'
     + '<div style="padding:14px 12px 12px;background:' + CABINET_WOOD + ';text-align:center;'
-    + 'box-shadow:inset 0 2px 0 rgba(255,215,170,.2), 0 5px 11px rgba(0,0,0,.5);">'
+    + 'box-shadow:inset 0 2px 0 rgba(255,215,170,.2), 0 5px 11px rgba(0,0,0,.5);flex:0 0 auto;">'
     + '<div style="display:inline-block;padding:7px 22px;border-radius:3px;'
     + 'background:linear-gradient(180deg,#fbeec2 0%,#d4b06a 38%,#8e6a2c 64%,#e3c68c 100%);'
     + 'border:1px solid #6b4d1e;box-shadow:0 2px 5px rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.7);">'
     + '<span style="font-family:Georgia,serif;font-weight:700;font-size:13px;letter-spacing:.13em;'
     + 'color:#3b2a0b;text-transform:uppercase;text-shadow:0 1px 0 rgba(255,255,255,.5);">' + escapeHtml(title) + '</span></div>'
-    + '<div style="font-size:10.5px;color:#cda67c;margin-top:6px;">' + earnedCount + ' of ' + defs.length + ' earned</div></div>'
-    + '<div style="padding:0 8px;background:' + CABINET_WOOD + ';" class="bookcase-shelves"></div>'
-    + '<div style="height:15px;background:linear-gradient(180deg,#8a5930 0%,#5c3a1e 40%,#2b1a0c 100%);'
+    + '<div class="bookcase-earned-count" style="font-size:10.5px;color:#cda67c;margin-top:6px;"></div></div>'
+    + (groups
+      ? '<div class="bookcase-scroll" style="flex:1;min-height:0;overflow-y:auto;background:' + CABINET_WOOD + ';">'
+        + navHtml + '<div style="padding:0 8px;" class="bookcase-shelves"></div></div>'
+      : '<div style="padding:0 8px;background:' + CABINET_WOOD + ';" class="bookcase-shelves"></div>')
+    + '<div style="height:15px;flex:0 0 auto;background:linear-gradient(180deg,#8a5930 0%,#5c3a1e 40%,#2b1a0c 100%);'
     + 'box-shadow:0 -2px 6px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,220,180,.35);"></div></div>';
 
-  const holder = document.createElement('div');
-  holder.innerHTML = cells;
-  const nodes = Array.from(holder.children);
   const shelves = el.querySelector('.bookcase-shelves');
-  // Pad the last shelf when the badge count doesn't divide evenly, so it
-  // reads as an empty part of the cabinet rather than a hole in it
-  const remainder = nodes.length % perRow;
-  if(remainder){
-    const makeFiller = ()=>{
-      const filler = document.createElement('div');
-      filler.style.cssText = 'height:100%;border-right:1px solid rgba(0,0,0,.62);';
-      // Deliberately without the top light wash the real niches have —
-      // nothing is displayed here, so there's nothing to light
-      filler.innerHTML = '<div style="position:relative;height:100%;box-sizing:border-box;padding:12px 4px 8px;'
-        + 'background:linear-gradient(180deg,#2a1a0d 0%,#3a2513 70%,#2a1a0d 100%);'
-        + 'box-shadow:inset 0 5px 10px rgba(0,0,0,.82), inset 0 -4px 8px rgba(0,0,0,.5),'
-        + 'inset 4px 0 8px rgba(0,0,0,.45), inset -4px 0 8px rgba(0,0,0,.45);">'
-        + '<div style="width:' + px + 'px;height:' + Math.round(px * 74 / 64) + 'px;margin:0 auto;"></div>'
-        + '<div style="margin-top:6px;min-height:' + nameH + 'px;"></div></div>';
-      return filler;
-    };
-    if(remainder === 1 && perRow === 3){
-      // A single badge on the last shelf sits centred, with a blank panel
-      // either side — a lone badge stranded on the left looks like the row
-      // is missing two rather than deliberately holding one
-      const only = nodes.pop();
-      only.style.borderRight = '1px solid rgba(0,0,0,.62)';
-      nodes.push(makeFiller(), only, makeFiller());
-    }else{
-      for(let k = 0; k < perRow - remainder; k++) nodes.push(makeFiller());
-    }
-    // The cell that ends up last in the row shouldn't carry a divider
-    const tail = nodes[nodes.length - 1];
-    if(tail) tail.style.borderRight = 'none';
+
+  if(groups){
+    groups.forEach((g, gi)=>{
+      const list = g.keys.map(k=> defs.find(d=> d.key === k)).filter(Boolean);
+      if(!list.length) return;
+      const header = document.createElement('div');
+      header.id = 'bookcase-group-' + gi;
+      header.style.cssText = 'padding:8px 2px 4px;font-family:Georgia,serif;font-weight:700;font-size:11px;'
+        + 'letter-spacing:.08em;color:#cda67c;text-transform:uppercase;';
+      header.textContent = g.label;
+      shelves.appendChild(header);
+      padAndRow(buildNodes(list), shelves);
+    });
+    // Any badge not placed in a group (shouldn't normally happen) still shows up
+    const grouped = new Set(groups.flatMap(g=>g.keys));
+    const leftover = defs.filter(d=> !grouped.has(d.key));
+    if(leftover.length) padAndRow(buildNodes(leftover), shelves);
+  }else{
+    padAndRow(buildNodes(defs), shelves);
   }
-  for(let i = 0; i < nodes.length; i += perRow){
-    const row = document.createElement('div');
-    row.style.display = 'grid';
-    row.style.gridTemplateColumns = 'repeat(' + perRow + ',1fr)';
-    nodes.slice(i, i + perRow).forEach(n=> row.appendChild(n));
-    shelves.appendChild(row);
-    const b = document.createElement('div');
-    b.style.cssText = 'height:10px;background:linear-gradient(180deg,#9c6737 0%,#7a4f28 30%,#4f321a 75%,#33200f 100%);'
-      + 'box-shadow:0 5px 11px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,225,185,.45);';
-    shelves.appendChild(b);
+
+  el.querySelector('.bookcase-earned-count').textContent = earnedCount + ' of ' + defs.length + ' earned';
+
+  if(groups){
+    el.querySelectorAll('.bookcase-nav-btn').forEach(btn=>{
+      btn.addEventListener('click', ()=>{
+        const target = el.querySelector('#bookcase-group-' + btn.dataset.groupIdx);
+        if(target) target.scrollIntoView({behavior:'smooth', block:'start'});
+      });
+    });
   }
 
   shelves.querySelectorAll('.bookcase-locked').forEach(btn=>{
