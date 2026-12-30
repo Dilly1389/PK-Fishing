@@ -3592,7 +3592,7 @@ const BADGE_DEFS = [
    test: s=> s.catchCount >= 100},
   {key:'first_blank',    emoji:'🫥', name:'Blanked',           desc:'Fished a whole session without a single fish — it happens',
    count: s=> s.blankSessionCount},
-  {key:'honest_angler',  emoji:'📔', name:'Honest Angler',     desc:'Logged 10 blank sessions — honesty counts too',
+  {key:'honest_angler',  emoji:'📔', name:'Honest Angler',     desc:'Logged 7 blank sessions — honesty counts too',
    test: s=> s.honestAnglerQualifies},
   {key:'ten_kg',         emoji:'🐋', name:'Double Digits',     desc:'Landed a fish over 10kg',
    count: s=> s.tenKgCount},
@@ -16370,7 +16370,7 @@ async function computeBadgeStats(fishermanId){
     }).length,
     fullMoonCatchCount: caught.filter(c=> c.moonPhase === 'Full Moon').length,
     newMoonCatchCount: caughtSinceLaunch.filter(c=> c.moonPhase === 'New Moon').length,
-    publicHolidayCatchCount: caughtSinceLaunch.filter(c=> isSAPublicHoliday(new Date(c.time))).length,
+    publicHolidayCatchCount: 0,
     solsticeCatchCount: caughtSinceLaunch.filter(c=> isSolstice(new Date(c.time))).length,
     leapDayCatchCount: caughtSinceLaunch.filter(c=>{ const d = new Date(c.time); return d.getMonth() === 1 && d.getDate() === 29; }).length,
     friday13thCatchCount: caughtSinceLaunch.filter(c=>{ const d = new Date(c.time); return d.getDate() === 13 && d.getDay() === 5; }).length,
@@ -16425,6 +16425,13 @@ async function computeBadgeStats(fishermanId){
   const caughtSpecies = new Set(caught.map(c=>c.type).filter(Boolean));
   stats.recordSpeciesTotal = recordSpecies.length;
   stats.recordSpeciesCaught = recordSpecies.filter(s=> caughtSpecies.has(s)).length;
+
+  // Public Holiday Catch — South African public holidays only mean anything
+  // for a South African angler, same reasoning as province/coastal gating
+  // elsewhere (SPECIES_DEFAULT_COUNTRY) - an unset country defaults to SA.
+  if(((person && person.country) || SPECIES_DEFAULT_COUNTRY) === 'South Africa'){
+    stats.publicHolidayCatchCount = caughtSinceLaunch.filter(c=> isSAPublicHoliday(new Date(c.time))).length;
+  }
 
   // Birthday Catch — only computable once the angler has set their birthday
   // in Profile (month/day only, no year stored)
@@ -16511,7 +16518,7 @@ async function computeBadgeStats(fishermanId){
 
     // Honest Angler — total blank sessions logged, not a running count like
     // "Blanked" above, a one-off milestone for reaching 10 of them.
-    stats.honestAnglerQualifies = sessionsSinceLaunch2.filter(s=> s.ended_at && !caughtSessionIds.has(s.id)).length >= 10;
+    stats.honestAnglerQualifies = sessionsSinceLaunch2.filter(s=> s.ended_at && !caughtSessionIds.has(s.id)).length >= 7;
 
     // Blank Breaker — a catch right after exactly ONE blank session, not
     // two or more (that's Come Back Kid instead, so the two never fire on
@@ -16551,8 +16558,8 @@ async function computeBadgeEvents(fishermanId){
   // Catches only carry venueId, not a name — resolve once here rather
   // than leaving venue_name silently blank on every event
   let venueNameById = {};
+  const person = people.find(x=>x.id===fishermanId);
   try{
-    const person = people.find(x=>x.id===fishermanId);
     if(person && person.user_id){
       const venueRows = await sbGet('venues?select=id,name&owner_user_id=eq.'+person.user_id);
       venueRows.forEach(v=>{ venueNameById[v.id] = v.name; });
@@ -16592,7 +16599,11 @@ async function computeBadgeEvents(fishermanId){
     if(c.time < NEW_BADGE_LAUNCH_TS) return;
     if(c.moonPhase === 'New Moon') add('new_moon_fish', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     const cDate = new Date(c.time);
-    if(isSAPublicHoliday(cDate)) add('public_holiday_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    // South African public holidays only mean anything for a South African
+    // angler - an unset country defaults to SA, same as elsewhere in the app.
+    if(((person && person.country) || SPECIES_DEFAULT_COUNTRY) === 'South Africa' && isSAPublicHoliday(cDate)){
+      add('public_holiday_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
+    }
     if(isSolstice(cDate)) add('solstice_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(cDate.getMonth() === 1 && cDate.getDate() === 29) add('leap_day_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
     if(cDate.getDate() === 13 && cDate.getDay() === 5) add('friday_13th_catch', c.time, {species:c.type, weight:c.weight, catch_id:c.id, venue_name:venueOf(c)});
@@ -16650,7 +16661,6 @@ async function computeBadgeEvents(fishermanId){
   // Grand Slam — the catch that completed the current Reel Records list.
   // Uses today's list against all of history, same approximation
   // computeBadgeStats already makes if Reel Records changed over time.
-  const person = people.find(x=>x.id===fishermanId);
   const recordSpecies = getTrophySpeciesFor(person);
   if(recordSpecies.length){
     const seenRecord = new Set();
@@ -16748,12 +16758,12 @@ async function computeBadgeEvents(fishermanId){
     // Honest Angler / Blank Breaker have their own, later launch cutoff.
     const sessionsSinceLaunch2 = sessions.filter(s=> new Date(s.started_at).getTime() >= NEW_BADGE_LAUNCH_TS_2);
 
-    // Honest Angler — the 10th blank session logged, a one-off milestone
+    // Honest Angler — the 7th blank session logged, a one-off milestone
     let blankTally = 0;
     sessionsSinceLaunch2.forEach(s=>{
       if(s.ended_at && !caughtSessionIds.has(s.id)){
         blankTally++;
-        if(blankTally === 10) add('honest_angler', s.ended_at, {venue_name:s.venue_name, session_id:s.id});
+        if(blankTally === 7) add('honest_angler', s.ended_at, {venue_name:s.venue_name, session_id:s.id});
       }
     });
 
