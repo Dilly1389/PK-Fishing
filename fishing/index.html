@@ -780,8 +780,8 @@
   dialog#profile-modal #profile-close, dialog#badge-bookcase-modal #badge-bookcase-close,
   dialog#competition-detail-modal #competition-detail-close, dialog#notif-modal #notif-close,
   dialog#session-complete-modal #session-complete-done-btn{display:none;}
-  /* The cabinet sizes itself to fit without scrolling (see fitCabinetOpts
-     in JS) - overflow:hidden here is the safety net, not the mechanism. */
+  /* Both cabinets now scroll internally via their own .bookcase-scroll -
+     this keeps the outer modal-card itself from ever double-scrolling. */
   dialog#badge-bookcase-modal .modal-card{overflow:hidden;display:flex;flex-direction:column;}
   dialog#badge-bookcase-modal #badge-bookcase-pages{flex:1;min-height:0;}
   /* Weather is a quick lookup, not a destination - a bottom sheet anchored
@@ -3794,6 +3794,12 @@ const COMPETITION_BADGE_DEFS = [
   {key:'comp_biggest_2nd', emoji:'🥈', name:'Biggest Runner-up',  desc:'Second biggest single fish in a competition',     metric:'biggest_fish', place:2},
   {key:'comp_biggest_3rd', emoji:'🥉', name:'Biggest Third',      desc:'Third biggest single fish in a competition',      metric:'biggest_fish', place:3},
   {key:'here_for_beer',    emoji:'🍺', name:'Here for the Beer',  desc:"Fewest fish in a competition — you're here for the vibes, not the trophy"}
+];
+const COMPETITION_BADGE_GROUPS = [
+  {label: 'Biggest Bag',  keys: ['comp_weight_1st','comp_weight_2nd','comp_weight_3rd']},
+  {label: 'Most Catches', keys: ['comp_catches_1st','comp_catches_2nd','comp_catches_3rd']},
+  {label: 'Biggest Fish', keys: ['comp_biggest_1st','comp_biggest_2nd','comp_biggest_3rd']},
+  {label: 'For the Vibes',keys: ['here_for_beer']}
 ];
 
 // The uncommon species — catching one of these is a genuine achievement,
@@ -19520,21 +19526,6 @@ async function loadBookcaseData(personId){
   return {byKey, compByKey};
 }
 
-// The whole cabinet has to fit on screen with no scrolling (it's a
-// full-screen page now), so work backwards from the actual available
-// height to a column count and badge size that fit every shelf, rather
-// than a fixed size that assumes scrolling will cover the rest.
-function fitCabinetOpts(count){
-  const availH = Math.max(260, window.innerHeight - 230);
-  for(const perRow of [3,4,5,6]){
-    const rows = Math.ceil(count / perRow);
-    // Inverts renderCabinet's own row-height math: image height (px*74/64)
-    // + top/bottom padding (~20px) + label line (~20px) + shelf divider (10px)
-    const px = Math.floor((availH / rows - 50) / 1.156);
-    if(px >= 40 || perRow === 6) return {perRow, px: Math.max(26, px), font: Math.max(8, Math.round(Math.max(26, px) / 6.5))};
-  }
-}
-
 async function openBadgeBookcase(personId){
   const el = document.getElementById('badge-bookcase-cabinet');
   const elComp = document.getElementById('badge-bookcase-cabinet-comp');
@@ -19549,7 +19540,7 @@ async function openBadgeBookcase(personId){
   // sticky quick-jump nav, scrolling internally. Trophy Case: unchanged,
   // sized to fit the screen with no scrolling - it's a much shorter list.
   renderCabinet(el, fameDefs, byKey, 'Fins of Fame', personId, false, {perRow:3, px:64, font:9.5, groups: BADGE_CABINET_GROUPS});
-  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, fitCabinetOpts(COMPETITION_BADGE_DEFS.length));
+  renderCabinet(elComp, COMPETITION_BADGE_DEFS, compByKey, 'Trophy Case', personId, true, {perRow:3, px:64, font:9.5, groups: COMPETITION_BADGE_GROUPS});
   renderBookcaseDots();
 }
 
@@ -19668,11 +19659,11 @@ function renderCabinet(el, defs, byKey, title, personId, isComp, opts){
     }
   }
 
-  // Grouped layout (Fins of Fame): a sticky quick-jump nav pinned under the
-  // golden plate, scrolling beneath it - badges stay a normal, legible size
-  // rather than shrinking to force everything onto one screen. Ungrouped
-  // layout (Trophy Case): unchanged, sized to fit with no scrolling, since
-  // it's a much shorter list and category navigation buys nothing there.
+  // Grouped layout (both Fins of Fame and Trophy Case): a sticky quick-jump
+  // nav pinned under the golden plate, scrolling beneath it - badges stay a
+  // normal, legible size rather than shrinking to force everything onto one
+  // screen. The ungrouped path still exists for any future caller that
+  // doesn't pass groups, but nothing currently uses it.
   //
   // Two different scroll contexts share this same grouped markup: the mobile
   // bookcase modal (a fixed-height dialog, so the cabinet fills it and scrolls
@@ -25383,7 +25374,7 @@ async function deskShow(section){
       const data = await loadBookcaseData(myId);
       if(token !== deskToken) return;
       renderCabinet(pane.querySelector('#desk-cab-fame'), cabinetOrderedBadgeDefs(), data.byKey, 'Fins of Fame', myId, false, {perRow: 5, px: 72, font: 11, groups: BADGE_CABINET_GROUPS});
-      renderCabinet(pane.querySelector('#desk-cab-comp'), COMPETITION_BADGE_DEFS, data.compByKey, 'Trophy Case', myId, true, {perRow: 3, px: 72, font: 11});
+      renderCabinet(pane.querySelector('#desk-cab-comp'), COMPETITION_BADGE_DEFS, data.compByKey, 'Trophy Case', myId, true, {perRow: 3, px: 72, font: 11, groups: COMPETITION_BADGE_GROUPS});
     }catch(e){
       console.error('desk bookcase failed', e);
       if(token === deskToken) pane.innerHTML = '<div class="empty">Could not load your badges. Check your connection and try again.</div>';
