@@ -4163,6 +4163,17 @@ function getAllSpeciesFor(person){
   return getSpeciesListFor(person, 'fresh').concat(getSpeciesListFor(person, 'salt'));
 }
 
+// A competition's species picker should only offer saltwater species when
+// there's actually a coast to fish - same rule rodCanUseSalt already
+// applies to the "Fishing today" card (confirmed non-coastal province ->
+// freshwater only; coastal, or no province chosen yet, -> both). There's no
+// venue/province stored on the competition itself, so this uses whoever is
+// creating or editing it right now as the best available proxy for where
+// it's actually being fished.
+function getCompetitionSpeciesPool(person){
+  return rodCanUseSalt(person) ? getAllSpeciesFor(person) : getSpeciesListFor(person, 'fresh');
+}
+
 // Builds the <option> list for a species dropdown, tailored to a person's
 // country and (optionally) water type. `lead` is an optional first option
 // ("Any species", "Select type"), `withOther` adds the "Other" catch-all at
@@ -4229,6 +4240,17 @@ function competitionSpeciesOptions(list){
     if(typeof s !== 'string' && s.v === 'Carp') return {v:'Carp', l:'Carp'};
     return s;
   });
+}
+// Guards against an already-saved species filter silently disappearing from
+// the edit checklist - e.g. a saltwater species picked back when the
+// organiser's province was coastal, now hidden because getCompetitionSpeciesPool
+// is freshwater-only today. Without this the species would still "exist" on
+// the competition but have no visible checkbox, so saving the form would
+// look fine while quietly dropping it.
+function ensureSelectedSpeciesIncluded(list, selected){
+  const values = new Set(list.map(s=> typeof s === 'string' ? s : s.v));
+  const extra = selected.filter(sp=> !values.has(sp)).map(sp=> ({v: sp, l: sp}));
+  return list.concat(extra);
 }
 // Checkbox list for a competition's species restriction - same list source each form already
 // used (country-specific for create, the full global list for edit), just rendered as
@@ -23686,7 +23708,11 @@ async function computeCompetitionLeaderboard(comp, participantIds){
         return {id:fid, name: p ? p.name : 'Unknown', biggest: bySpecies[fid]};
       }).sort((a,b)=> b.biggest - a.biggest);
       return {species: sp, stats: spStats};
-    });
+    })
+    // Nobody's caught this species yet - a board with nothing in it is just
+    // noise, so it doesn't show at all until a first catch earns it a spot.
+    .filter(b=> b.stats.length > 0);
+    if(!boards.length) boards = null;
   }
   return {stats, boards};
 }
@@ -23995,7 +24021,7 @@ function renderCompetitionEditForm(comp, containerEl){
     </div>
     <div class="field">
       <label>Species (optional) — leave none checked for any species</label>
-      <div class="comp-edit-fishtype" style="max-height:200px;overflow-y:auto;">${speciesCheckboxesHtml(competitionSpeciesOptions(ALL_TROPHY_SPECIES), compSpeciesFilters(comp), 'comp-edit-fishtype-cb')}</div>
+      <div class="comp-edit-fishtype" style="max-height:200px;overflow-y:auto;">${speciesCheckboxesHtml(competitionSpeciesOptions(ensureSelectedSpeciesIncluded(getCompetitionSpeciesPool(people.find(p=>p.user_id === session.user.id)), compSpeciesFilters(comp))), compSpeciesFilters(comp), 'comp-edit-fishtype-cb')}</div>
     </div>
     <p class="sub-heading">Proof for each catch</p>
     ${isPro() ? '' : '<p class="pc-line muted">Compulsory photos are a Pro organiser tool. Existing rules stay as they are.</p>'}
@@ -24195,7 +24221,7 @@ async function renderCompetitions(){
     const fishtypeSel = document.getElementById('competition-fishtype');
     if(fishtypeSel && !fishtypeSel.childElementCount){
       const me = people.find(p=>p.user_id === session.user.id);
-      fishtypeSel.innerHTML = speciesCheckboxesHtml(competitionSpeciesOptions(getAllSpeciesFor(me)), [], 'competition-fishtype-cb');
+      fishtypeSel.innerHTML = speciesCheckboxesHtml(competitionSpeciesOptions(getCompetitionSpeciesPool(me)), [], 'competition-fishtype-cb');
     }
     const clubSel = document.getElementById('competition-club-select');
     if(clubSel){
