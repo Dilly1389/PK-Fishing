@@ -21939,6 +21939,11 @@ function agoSuffix(ts){
 }
 
 async function loadFeedItems(fishermanIds){
+  // An explicit (even empty) array means "only these anglers" - e.g. signed
+  // in but not following anyone yet - and must return nothing, not fall
+  // through to the unfiltered branch below. Only a bare call with no
+  // argument at all still means "no filter requested".
+  if(Array.isArray(fishermanIds) && fishermanIds.length === 0) return [];
   try{
     let query = 'catches?select=*&caught=eq.true&order=time.desc';
     if(fishermanIds && fishermanIds.length){
@@ -23196,6 +23201,14 @@ async function renderFeed(refetch){
       el.innerHTML = '<div class="empty">No anglers match that.</div>';
       return;
     }
+  }else{
+    // No search - this is the actual Feed, "you and everyone you follow"
+    // (see the panel's own subtitle), not every catch anyone's ever logged.
+    // Without this, loadFeedItems(null) falls through to its unfiltered
+    // branch and shows the 50 most recent catches from the whole app.
+    const myId = getMyFishermanId();
+    matchingIds = [...followedIds];
+    if(myId) matchingIds.push(myId);
   }
 
   const fetchKey = searchTerm;
