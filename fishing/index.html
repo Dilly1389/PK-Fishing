@@ -3330,6 +3330,11 @@
           <input type="number" step="0.01" min="0" max="500" id="edit-catch-weight" placeholder="e.g. 2.4" autocomplete="pk-x10" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
         </div>
       </div>
+      <div class="field" id="edit-catch-net-field" style="display:none;">
+        <label>Weight of the net (optional)</label>
+        <input type="number" step="0.01" min="0" max="500" id="edit-catch-net-weight" placeholder="e.g. 0.8" autocomplete="pk-x13" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
+        <p class="pc-line muted" style="margin-top:4px;">Type what the scale reads in Weight above. The net is taken off automatically, so only the fish's own weight is saved.</p>
+      </div>
       <div class="field photo-slot-group">
         <label>Fish photo</label>
         <div class="catch-photo-preview" id="edit-catch-photo-preview-fish" style="display:none;"></div>
@@ -5280,6 +5285,7 @@ let editPhotoLabels = [];
 let editCoverPhoto = null;
 let editPhotosOnly = false;
 let editingCatchObj = null;
+let editCatchShowsNet = false;
 
 // A catch from the trip that is running right now can be fully edited. Once
 // the trip is over, only its fish and scale photos can still be changed.
@@ -5326,6 +5332,28 @@ function openEditCatch(catchId, catchObj){
   }
   document.getElementById('edit-catch-weight').value = c.weight || '';
   document.getElementById('edit-catch-status').textContent = '';
+
+  // Net weight: only worth showing for a competition catch whose organiser
+  // has Pro (same gate as logging one), or a catch that already has a net
+  // weight on it - always let that be corrected, Pro or not, since it was
+  // already allowed once. When shown, Weight switches to meaning "what the
+  // scale reads" (gross), same as the log-a-catch form, with the net taken
+  // off automatically on save.
+  const netField = document.getElementById('edit-catch-net-field');
+  const netWeightInput = document.getElementById('edit-catch-net-weight');
+  editCatchShowsNet = false;
+  netField.style.display = 'none';
+  netWeightInput.value = '';
+  (async ()=>{
+    const showNet = (c.netWeight > 0) || !!(c.competitionId && await competitionIsPro(c.competitionId));
+    if(editingCatchObj !== c) return; // a different catch was opened while this was loading
+    editCatchShowsNet = showNet;
+    netField.style.display = showNet ? 'block' : 'none';
+    if(showNet){
+      netWeightInput.value = c.netWeight || '';
+      document.getElementById('edit-catch-weight').value = ((c.weight||0) + (c.netWeight||0)) || '';
+    }
+  })();
 
   const lockedParts = ['edit-catch-toggle', 'edit-catch-hook-field', 'edit-catch-type-field'];
   lockedParts.forEach(id=>{ document.getElementById(id).style.display = editPhotosOnly ? 'none' : ''; });
@@ -5435,8 +5463,17 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
   }
   // Weight stays editable even on a past catch (unlike type/hook/caught) -
   // the scale photo already was, and a weight typo is exactly the kind of
-  // thing someone only spots once they're back reviewing the trip.
-  c.weight = editCaught ? (parseFloat(document.getElementById('edit-catch-weight').value) || 0) : 0;
+  // thing someone only spots once they're back reviewing the trip. When the
+  // net field is showing, Weight is the scale's gross reading - same as
+  // logging a catch, the net comes off automatically before it's saved.
+  const enteredWeight = parseFloat(document.getElementById('edit-catch-weight').value) || 0;
+  const enteredNetWeight = editCatchShowsNet ? (parseFloat(document.getElementById('edit-catch-net-weight').value) || 0) : 0;
+  if(editCaught && enteredNetWeight > 0 && enteredWeight - enteredNetWeight <= 0){
+    document.getElementById('edit-catch-status').textContent = 'The net weight must be less than the scale reading. Check the weight and the net weight and try again.';
+    return;
+  }
+  c.weight = editCaught ? Math.max(0, Math.round((enteredWeight - enteredNetWeight) * 1000) / 1000) : 0;
+  if(editCatchShowsNet) c.netWeight = editCaught && enteredNetWeight > 0 ? enteredNetWeight : null;
   c.coverPhoto = editCaught ? editCoverPhoto : null;
   { const o = orderPhotosFishFirst(editPhotos, editPhotoLabels, c.coverPhoto); c.photos = editCaught ? o.photos : []; c.photoLabels = editCaught ? o.photoLabels : []; }
   // Edit catch never adds a new photo, only removes one - every surviving
@@ -5449,6 +5486,7 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
   st.textContent = 'Saving...';
   try{
     const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), photo_hashes: JSON.stringify(c.photoHashes), cover_photo: c.coverPhoto, weight: c.weight};
+    if(editCatchShowsNet) patch.net_weight = c.netWeight;
     if(!editPhotosOnly){
       patch.caught = c.caught; patch.hook = c.hook; patch.fish_type = c.type;
     }
@@ -10544,6 +10582,7 @@ function mapCatchRow(c){
     likes: c.likes || 0,
     shareCount: c.share_count || 0,
     netWeight: c.net_weight ?? null,
+    competitionId: c.competition_id || null,
     verificationStatus: c.verification_status || 'pending',
     coverPhoto: c.cover_photo || null
   };
