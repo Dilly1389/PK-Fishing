@@ -7514,6 +7514,10 @@ async function loadFriendData(){
       btn.addEventListener('click', async ()=>{
         try{
           await sbPatch('friend_requests', 'id=eq.'+btn.dataset.id, {status: 'accepted', responded_at: new Date().toISOString()});
+          // getMutualFriends() (tackle sharing, etc.) reads myFriendFishermanIds,
+          // which is only populated here - without this, the new friend stays
+          // invisible to those pickers until the next full reload.
+          await loadFollowedIds();
           loadFriendData();
         }catch(e){ console.error('accept friend request failed', e); alert('Could not accept that request.'); }
       });
