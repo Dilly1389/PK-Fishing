@@ -2141,6 +2141,7 @@
                 <option value="Hooks">Hooks</option>
                 <option value="Line/Braid">Line/Braid</option>
                 <option value="Other">Other</option>
+                <option value="Powder">Powder</option>
                 <option value="Reels">Reels</option>
                 <option value="Rods">Rods</option>
                 <option value="Swivels/Rig rings">Swivels/Rig rings</option>
@@ -2321,6 +2322,7 @@
                 <option value="Hooks">Hooks</option>
                 <option value="Line/Braid">Line/Braid</option>
                 <option value="Other">Other</option>
+                <option value="Powder">Powder</option>
                 <option value="Reels">Reels</option>
                 <option value="Rods">Rods</option>
                 <option value="Swivels/Rig rings">Swivels/Rig rings</option>
@@ -7577,8 +7579,8 @@ function refreshTackleImportButton(){
 // A free account over a tackle limit picks which items stay active; the rest
 // are locked (kept, read-only, hidden from the pickers) until it upgrades.
 // Each category has its own cap on the free plan.
-const FREE_TACKLE_CAPS = {'Bait':3, 'Dips':3, 'Rods':1, 'Reels':1, 'Line/Braid':1, 'Hooks':1, 'Weights/Leads':1, 'Swivels/Rig rings':1, 'Other':1};
-const FREE_TACKLE_LABELS = {'Bait':'bait', 'Dips':'dip', 'Rods':'rod', 'Reels':'reel', 'Line/Braid':'line', 'Hooks':'hook', 'Weights/Leads':'weight', 'Swivels/Rig rings':'swivel or rig ring', 'Other':'other item'};
+const FREE_TACKLE_CAPS = {'Bait':3, 'Dips':3, 'Powder':3, 'Rods':1, 'Reels':1, 'Line/Braid':1, 'Hooks':1, 'Weights/Leads':1, 'Swivels/Rig rings':1, 'Other':1};
+const FREE_TACKLE_LABELS = {'Bait':'bait', 'Dips':'dip', 'Powder':'powder', 'Rods':'rod', 'Reels':'reel', 'Line/Braid':'line', 'Hooks':'hook', 'Weights/Leads':'weight', 'Swivels/Rig rings':'swivel or rig ring', 'Other':'other item'};
 function tackleCat(it){
   const c = it && it.category;
   return Object.prototype.hasOwnProperty.call(FREE_TACKLE_CAPS, c) ? c : 'Other';
@@ -7664,12 +7666,12 @@ function renderTackleActiveBanner(){
   document.getElementById('tackle-choose-btn').addEventListener('click', openTackleChoice);
   document.getElementById('tackle-banner-upgrade').addEventListener('click', ()=> openUpgrade('Pro keeps all your tackle in use.'));
 }
-// Bait and dips at 20% or under — a quick restock reminder, with a one-tap
-// way to mark them topped up again once you've bought more.
+// Bait, dips and powder at 20% or under — a quick restock reminder, with a
+// one-tap way to mark them topped up again once you've bought more.
 const RESTOCK_THRESHOLD = 20;
 function lowStockTackleItems(items){
   return items
-    .filter(it=> !it.inactive && (it.category === 'Bait' || it.category === 'Dips'))
+    .filter(it=> !it.inactive && (it.category === 'Bait' || it.category === 'Dips' || it.category === 'Powder'))
     .filter(it=> (it.fill_level ?? 100) <= RESTOCK_THRESHOLD)
     .sort((a,b)=> (a.fill_level ?? 100) - (b.fill_level ?? 100));
 }
@@ -8898,6 +8900,9 @@ function normalizeFlavourText(s){
 function flavourAppliesToCategory(f, category){
   if(category === 'Bait') return f.is_bait !== false;
   if(category === 'Dips') return f.is_dips !== false;
+  // Powder has no catalog flag of its own yet, so it gets no suggestions
+  // rather than an unfiltered (and likely wrong) Bait/Dips match.
+  if(category === 'Powder') return false;
   return true;
 }
 // Brand match is exact (normalized) first - name match within it is exact,
@@ -8983,6 +8988,7 @@ async function renderTackleItemEditForm(itemId, containerEl){
           <option value="Hooks" ${item.category==='Hooks'?'selected':''}>Hooks</option>
           <option value="Line/Braid" ${item.category==='Line/Braid'?'selected':''}>Line/Braid</option>
           <option value="Other" ${item.category==='Other'?'selected':''}>Other</option>
+          <option value="Powder" ${item.category==='Powder'?'selected':''}>Powder</option>
           <option value="Reels" ${item.category==='Reels'?'selected':''}>Reels</option>
           <option value="Rods" ${item.category==='Rods'?'selected':''}>Rods</option>
           <option value="Swivels/Rig rings" ${item.category==='Swivels/Rig rings'?'selected':''}>Swivels/Rig rings</option>
@@ -9049,7 +9055,7 @@ async function renderTackleItemEditForm(itemId, containerEl){
   const flavourWrap = containerEl.querySelector('.tackle-edit-flavour-wrap');
   catSel.addEventListener('change', ()=>{
     baitWrap.style.display = catSel.value === 'Bait' ? 'block' : 'none';
-    flavourWrap.style.display = (catSel.value === 'Bait' || catSel.value === 'Dips') ? 'block' : 'none';
+    flavourWrap.style.display = (catSel.value === 'Bait' || catSel.value === 'Dips' || catSel.value === 'Powder') ? 'block' : 'none';
     // The known-flavour catalog is filtered by category (is_bait/is_dips),
     // so a stale suggestion from before the switch could otherwise sit there
     // offering a scent that doesn't actually apply to the new category.
@@ -9110,7 +9116,7 @@ async function renderTackleItemEditForm(itemId, containerEl){
         brand: containerEl.querySelector('.tackle-edit-brand').value.trim() || null,
         category: catSel.value,
         bait_type: catSel.value === 'Bait' ? (containerEl.querySelector('.tackle-edit-baittype').value || null) : null,
-        flavour: (catSel.value === 'Bait' || catSel.value === 'Dips') ? (containerEl.querySelector('.tackle-edit-flavour').value.trim() || null) : null,
+        flavour: (catSel.value === 'Bait' || catSel.value === 'Dips' || catSel.value === 'Powder') ? (containerEl.querySelector('.tackle-edit-flavour').value.trim() || null) : null,
         notes: containerEl.querySelector('.tackle-edit-notes').value.trim()
       };
       const photoInput = document.getElementById('tackle-edit-photo-'+itemId);
@@ -9642,7 +9648,7 @@ document.getElementById('rig-create-btn').addEventListener('click', async ()=>{
 document.getElementById('tackle-category').addEventListener('change', (e)=>{
   document.getElementById('tackle-baittype-wrap').style.display = e.target.value === 'Bait' ? 'block' : 'none';
   // Fill level and flavour only apply to consumables
-  const isConsumable = e.target.value === 'Bait' || e.target.value === 'Dips';
+  const isConsumable = e.target.value === 'Bait' || e.target.value === 'Dips' || e.target.value === 'Powder';
   document.getElementById('tackle-fill-wrap').style.display = isConsumable ? 'block' : 'none';
   document.getElementById('tackle-flavour-wrap').style.display = isConsumable ? 'block' : 'none';
   refreshTackleQuickChips();
@@ -10184,7 +10190,7 @@ async function renderTackleList(){
       const canManageShare = (isMine || isSuperUser()) && !isLockedItem;
       const canEdit = (isMine || isSuperUser()) && !isLockedItem;
       // Fill level only makes sense for consumables
-      const isConsumable = it.category === 'Bait' || it.category === 'Dips';
+      const isConsumable = it.category === 'Bait' || it.category === 'Dips' || it.category === 'Powder';
       const level = (it.fill_level === null || it.fill_level === undefined) ? 100 : it.fill_level;
       // Anyone with access to this item can see how much is left — useful
       // to know before relying on a friend's shared bait for a trip. Only
@@ -10418,9 +10424,9 @@ document.getElementById('tackle-add-btn').addEventListener('click', async ()=>{
       name,
       brand: brandEl.value.trim() || null,
       category: categoryValue,
-      fill_level: (categoryValue === 'Bait' || categoryValue === 'Dips') ? parseInt(fillEl.value, 10) : null,
+      fill_level: (categoryValue === 'Bait' || categoryValue === 'Dips' || categoryValue === 'Powder') ? parseInt(fillEl.value, 10) : null,
       bait_type: categoryValue === 'Bait' ? (baitTypeEl.value || null) : null,
-      flavour: (categoryValue === 'Bait' || categoryValue === 'Dips') ? (flavourEl.value.trim() || null) : null,
+      flavour: (categoryValue === 'Bait' || categoryValue === 'Dips' || categoryValue === 'Powder') ? (flavourEl.value.trim() || null) : null,
       notes: notesEl.value.trim(),
       photo,
       has_photo: !!photo,
@@ -14012,7 +14018,7 @@ function defaultPackingTicks(recap){
   const ticked = new Set();
   activeTackleItems().forEach(it=>{
     const cat = tackleCat(it);
-    if(cat === 'Bait' || cat === 'Dips'){
+    if(cat === 'Bait' || cat === 'Dips' || cat === 'Powder'){
       if(recap && recap.baitNames.has(String(it.name || '').trim().toLowerCase())) ticked.add(it.id);
     }else{
       ticked.add(it.id);
@@ -18322,7 +18328,7 @@ document.getElementById('export-csv-btn').addEventListener('click', async ()=>{
 // Lets someone with an existing gear list skip retyping every item by hand:
 // download a template, fill it in their own spreadsheet app, paste the rows
 // back in, review what was understood, then confirm.
-const TACKLE_IMPORT_CATEGORIES = ['Bait','Dips','Hooks','Line/Braid','Other','Reels','Rods','Swivels/Rig rings','Weights/Leads'];
+const TACKLE_IMPORT_CATEGORIES = ['Bait','Dips','Hooks','Line/Braid','Other','Powder','Reels','Rods','Swivels/Rig rings','Weights/Leads'];
 const TACKLE_IMPORT_BAIT_TYPES = [
   'Artificial / Lures','Big hard floats','Big soft floats','Boilies','Bread, dough & meat','Fish & Cut bait',
   'Groundbait','Live bait','Mielies','Oozer','Other','Particles/Seeds','Paste','Pellets','Pop-ups',
@@ -18405,8 +18411,8 @@ function parseTackleImportText(text){
       name, category,
       brand: (brandRaw || '').trim() || null,
       bait_type: baitType,
-      flavour: (category === 'Bait' || category === 'Dips') ? ((flavourRaw || '').trim() || null) : null,
-      fill_level: (category === 'Bait' || category === 'Dips') ? 100 : null,
+      flavour: (category === 'Bait' || category === 'Dips' || category === 'Powder') ? ((flavourRaw || '').trim() || null) : null,
+      fill_level: (category === 'Bait' || category === 'Dips' || category === 'Powder') ? 100 : null,
       notes
     });
   });
