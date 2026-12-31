@@ -12032,6 +12032,28 @@ function combineSunMoon(w, sunMoon){
   };
 }
 
+function sunMoonMapLabelText(sunMoon){
+  if(!sunMoon || (!sunMoon.sunrise && !sunMoon.sunset)) return null;
+  return `☀️ ${fmtClock(sunMoon.sunrise) || '—'}  🌇 ${fmtClock(sunMoon.sunset) || '—'}`;
+}
+// Small read-only label, reused on every single-location map (wind map,
+// trip plan, pin drop, bank direction) - 'bottomleft' is free on all of
+// them (layer/zoom controls sit top-*, attribution bottom-right or is
+// disabled outright on the small maps).
+function addSunMoonMapControl(map, sunMoon){
+  const text = sunMoonMapLabelText(sunMoon);
+  if(!text) return null;
+  const ctrl = L.control({position: 'bottomleft'});
+  ctrl.onAdd = function(){
+    const div = L.DomUtil.create('div');
+    div.style.cssText = 'background:#fff;padding:3px 8px;margin:0 0 8px 8px;font-size:11px;font-weight:600;border-radius:6px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35);color:#2A1414;';
+    div.textContent = text;
+    return div;
+  };
+  ctrl.addTo(map);
+  return ctrl;
+}
+
 function windDirLabel(deg){
   if(deg == null) return '';
   const dirs = ['N','NE','E','SE','S','SW','W','NW'];
@@ -12118,7 +12140,7 @@ function windMapIcon(bankDirection, windDir, currentDirection){
 // each hold their own instance without clashing, and so a stale instance
 // gets torn down instead of leaking when its container is re-rendered.
 let windMapInstances = {};
-async function renderWindMap(containerId, coords, bankDirection, windDir, currentDirection){
+async function renderWindMap(containerId, coords, bankDirection, windDir, currentDirection, sunMoon){
   const el = document.getElementById(containerId);
   if(!el || !coords) return;
   // Leaflet itself is lazy-loaded (see ensureLeaflet) - every other map in
@@ -12136,6 +12158,7 @@ async function renderWindMap(containerId, coords, bankDirection, windDir, curren
   windMapInstances[containerId] = map;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
   L.marker([coords.lat, coords.lng], {icon: windMapIcon(bankDirection, windDir, currentDirection), interactive:false}).addTo(map);
+  addSunMoonMapControl(map, sunMoon);
   // If a heading overlay was already running on this container, the map
   // instance above is a fresh one (the old one was just torn down) - carry
   // the overlay across onto the new instance rather than silently losing it
@@ -12670,7 +12693,7 @@ async function renderSessionWeather(){
     }
   }
 
-  const {weather, moon, bankDirection, currentDirection} = weatherCache;
+  const {weather, moon, bankDirection, currentDirection, sunMoon} = weatherCache;
   if(!weather && !moon){ el.style.display = 'none'; return; }
 
   const parts = [];
@@ -12722,13 +12745,13 @@ async function renderSessionWeather(){
         // compass permission from - starting it here, not behind its own
         // button, is what makes this feel automatic rather than a second
         // thing to remember to turn on.
-        renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection)
+        renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection, sunMoon)
           .then(()=> startMapHeading('session-weather-map', null, 'session-weather-heading-status', weatherCache.coords));
       }
     });
   }
   if(sessionWeatherMapOpen && weatherCache.coords){
-    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection)
+    renderWindMap('session-weather-map', weatherCache.coords, bankDirection, weather ? weather.windDir : null, currentDirection, sunMoon)
       .then(()=> startMapHeading('session-weather-map', null, 'session-weather-heading-status', weatherCache.coords));
   }
 }
@@ -13051,7 +13074,7 @@ async function openForecast(){
     // Opening the Forecast itself (the tap that got us here) is the user
     // gesture iOS needs to grant compass permission from - same reasoning
     // as the Timers wind map, so this starts on its own, no extra button.
-    await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir, currentDirection);
+    await renderWindMap('forecast-wind-map', coords, bankDirection, liveWindDir, currentDirection, sunMoon);
     await startMapHeading('forecast-wind-map', null, 'forecast-wind-heading-status', coords);
   }
 
@@ -14739,6 +14762,9 @@ async function renderPlanDetailMap(venue){
   addMapLayers(planDetailMapInstance);
   L.marker([venue.latitude, venue.longitude]).addTo(planDetailMapInstance).bindPopup(escapeHtml(venue.name));
   setTimeout(()=>{ if(planDetailMapInstance) planDetailMapInstance.invalidateSize(); }, 100);
+  fetchSunMoon(venue.latitude, venue.longitude).then(sunMoon=>{
+    if(planDetailMapInstance) addSunMoonMapControl(planDetailMapInstance, sunMoon);
+  });
 }
 
 // "Which way am I facing" overlay for the trip plan's map - same live
@@ -17594,6 +17620,7 @@ async function renderVenueMap(venues, allCatches){
       <div style="text-align:center;min-width:150px;">
         <b style="font-size:14px;">${escapeHtml(v.name)}</b><br>
         <span style="font-size:11px;color:#666;">${v.latitude.toFixed(4)}, ${v.longitude.toFixed(4)}</span>
+        <div class="venue-popup-sunmoon" data-venue-id="${v.id}" style="font-size:11px;color:#666;margin-top:2px;"></div>
         ${summary}
         <div style="display:flex;gap:6px;margin-top:8px;justify-content:center;flex-wrap:wrap;">
           ${here.length ? `<button type="button" class="map-venue-catches" data-venue-id="${v.id}"
@@ -17635,9 +17662,22 @@ async function renderVenueMap(venues, allCatches){
   }
 
   // Popups are created on open, so the buttons only exist from then on
+  const venueSunMoonCache = {};
   venueMapInstance.on('popupopen', (e)=>{
     const node = e.popup.getElement();
     if(!node) return;
+    // Lazy, cached per venue - fetching this for every pin up front would be
+    // one request per venue just for a label most won't ever open.
+    const sunMoonEl = node.querySelector('.venue-popup-sunmoon');
+    if(sunMoonEl){
+      const vid = sunMoonEl.dataset.venueId;
+      const v = mappable.find(x=>x.id === vid);
+      if(v){
+        const fill = sunMoon=>{ if(sunMoonEl.isConnected) sunMoonEl.textContent = sunMoonMapLabelText(sunMoon) || ''; };
+        if(venueSunMoonCache[vid] !== undefined) fill(venueSunMoonCache[vid]);
+        else fetchSunMoon(v.latitude, v.longitude).then(sunMoon=>{ venueSunMoonCache[vid] = sunMoon; fill(sunMoon); });
+      }
+    }
     const editBtn = node.querySelector('.map-venue-edit');
     const removeBtn = node.querySelector('.map-venue-remove');
     const catchesBtn = node.querySelector('.map-venue-catches');
@@ -18782,6 +18822,11 @@ async function openPinDrop(startCoords, onConfirm, radiusM){
 
   pinDropMap = L.map('pin-drop-map').setView(startAt, startZoom);
   addMapLayers(pinDropMap);
+  // Just for the starting spot - doesn't re-fetch as the pin gets dragged
+  // around, since that's still mid-choice, not somewhere settled on yet.
+  fetchSunMoon(startAt[0], startAt[1]).then(sunMoon=>{
+    if(pinDropMap) addSunMoonMapControl(pinDropMap, sunMoon);
+  });
 
   // Show where it currently sits, if it already has a location
   if(startCoords){
@@ -18896,6 +18941,9 @@ async function openBankDirectionPicker(coords, startDeg, onConfirm, labels){
   bankDirectionMarker = L.marker([coords.lat, coords.lng], {icon: bankDirectionArrowIcon(bankDirectionPendingDeg), interactive: false}).addTo(bankDirectionMap);
   bankDirectionMap.on('click', (e)=> setBankDirectionPending(Math.round(bearingBetween(coords.lat, coords.lng, e.latlng.lat, e.latlng.lng))));
   setTimeout(()=>{ if(bankDirectionMap) bankDirectionMap.invalidateSize(); }, 150);
+  fetchSunMoon(coords.lat, coords.lng).then(sunMoon=>{
+    if(bankDirectionMap) addSunMoonMapControl(bankDirectionMap, sunMoon);
+  });
 }
 
 // Circular mean, since a plain average breaks at the 0/360 wrap (readings
