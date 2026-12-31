@@ -2004,8 +2004,8 @@
             <p class="pc-line muted desk-only" style="margin:4px 0 0;">No photo needed now. You can add one later from your phone: open the item in your tackle box and choose Edit.</p>
           </div>
           <div class="field">
-            <label>Share with friends (mutual follows only)</label>
-            <div id="tackle-share-picker"><div class="empty">No mutual friends yet — you both need to follow each other.</div></div>
+            <label>Share with friends (mutual follows, or confirmed friends)</label>
+            <div id="tackle-share-picker"><div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div></div>
           </div>
           <label id="tackle-shared-everyone-wrap" style="display:none;align-items:center;gap:8px;font-size:13px;color:var(--ink);margin-bottom:12px;">
             <input type="checkbox" id="tackle-shared-everyone"> Share with everyone (admin only)
@@ -2100,7 +2100,7 @@
           <h2>Share my whole tackle box</h2>
           <div id="tackle-share-box-body">
           <p class="pc-line muted">Anyone you tick here sees your entire tackle box, including anything you add later. You can still share individual items separately.</p>
-          <div id="tackle-box-share-picker"><div class="empty">No mutual friends yet — you both need to follow each other.</div></div>
+          <div id="tackle-box-share-picker"><div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div></div>
           </div>
         </section>
 
@@ -6894,6 +6894,10 @@ async function loadTackleCategoryOptions(){
 // ---------- Following (signed-in only) ----------
 let followedIds = new Set();
 let myFollowerUserIds = new Set();
+// Accepted friend_requests — a separate, mutual relationship from Follow
+// (see the "Friends" section above). Tackle-box sharing should trust this
+// the same as a mutual follow: a confirmed friend IS a mutual friend.
+let myFriendFishermanIds = new Set();
 
 function getMyFishermanId(){
   if(!isSignedIn()) return null;
@@ -6904,6 +6908,7 @@ function getMyFishermanId(){
 async function loadFollowedIds(){
   followedIds = new Set();
   myFollowerUserIds = new Set();
+  myFriendFishermanIds = new Set();
   if(!isSignedIn()) return;
   try{
     const rows = await sbGet('follows?select=followed_fisherman_id&follower_user_id=eq.'+session.user.id);
@@ -6915,12 +6920,20 @@ async function loadFollowedIds(){
       const rows = await sbGet('follows?select=follower_user_id&followed_fisherman_id=eq.'+myId);
       myFollowerUserIds = new Set(rows.map(r=>r.follower_user_id));
     }catch(e){ console.error('loadMyFollowers failed', e); }
+    try{
+      const rows = await sbGet('friend_requests?select=from_fisherman_id,to_fisherman_id&status=eq.accepted&or=(from_fisherman_id.eq.'+myId+',to_fisherman_id.eq.'+myId+')');
+      myFriendFishermanIds = new Set(rows.map(r=> r.from_fisherman_id === myId ? r.to_fisherman_id : r.from_fisherman_id));
+    }catch(e){ console.error('loadMyFriends failed', e); }
   }
 }
 
-// People you follow who also follow you back
+// People you follow who also follow you back, or anyone you're confirmed
+// friends with via a request/accept — either is a mutual relationship.
 function getMutualFriends(){
-  return people.filter(p => followedIds.has(p.id) && p.user_id && myFollowerUserIds.has(p.user_id));
+  return people.filter(p =>
+    (followedIds.has(p.id) && p.user_id && myFollowerUserIds.has(p.user_id)) ||
+    myFriendFishermanIds.has(p.id)
+  );
 }
 
 async function toggleFollow(fishermanId){
@@ -7248,7 +7261,7 @@ async function renderTackleItemShareManager(itemId, containerEl){
   }
 
   const friendsHtml = friends.length === 0
-    ? '<div class="empty">No mutual friends yet — you both need to follow each other.</div>'
+    ? '<div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div>'
     : friends.map(p=>`
         <label class="check-row">
           <input type="checkbox" class="tackle-manage-share-check" data-item="${itemId}" data-user="${p.user_id}" ${currentShares.has(p.user_id) ? 'checked' : ''}> ${escapeHtml(p.name)}
@@ -7295,7 +7308,7 @@ async function renderTackleBoxSharePicker(){
   if(!el) return;
   const friends = getMutualFriends();
   if(friends.length === 0){
-    el.innerHTML = '<div class="empty">No mutual friends yet — you both need to follow each other.</div>';
+    el.innerHTML = '<div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div>';
     return;
   }
   const shared = await loadMyBoxShares();
@@ -7338,7 +7351,7 @@ function renderTackleSharePicker(){
   if(everyoneWrap) everyoneWrap.style.display = isSuperUser() ? 'flex' : 'none';
   const friends = getMutualFriends();
   if(friends.length === 0){
-    el.innerHTML = '<div class="empty">No mutual friends yet — you both need to follow each other.</div>';
+    el.innerHTML = '<div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div>';
     return;
   }
   el.innerHTML = friends.map(p=>`
@@ -10897,7 +10910,7 @@ async function loadPlansSharedWithMe(){
 }
 function renderPlanSharePickerHtml(shares){
   const friends = getMutualFriends();
-  if(!friends.length) return '<div class="empty">No mutual friends yet — you both need to follow each other.</div>';
+  if(!friends.length) return '<div class="empty">No mutual friends yet — follow each other, or add them as a friend and have them accept.</div>';
   return friends.map(p=>
     '<label class="check-row"><input type="checkbox" class="plan-share-check" data-user="' + escapeHtml(p.user_id) + '"'
       + (shares.has(p.user_id) ? ' checked' : '') + '> ' + escapeHtml(p.name) + '</label>'
