@@ -17718,6 +17718,25 @@ function fitText(ctx, text, maxWidth){
   while(t.length > 1 && ctx.measureText(t+'…').width > maxWidth) t = t.slice(0, -1);
   return t + '…';
 }
+// Like fitText, but for a name that's too long to fit on one line: wraps at
+// a word boundary onto a second line instead of ellipsis-truncating the
+// whole thing (the 2nd line still gets fitText's ellipsis if it's still too
+// long on its own, e.g. one very long word).
+function wrapTwoLines(ctx, text, maxWidth){
+  text = String(text || '');
+  if(ctx.measureText(text).width <= maxWidth) return [text];
+  const words = text.split(' ');
+  let line1 = '';
+  let i = 0;
+  for(; i < words.length; i++){
+    const candidate = line1 ? line1 + ' ' + words[i] : words[i];
+    if(ctx.measureText(candidate).width > maxWidth && line1) break;
+    line1 = candidate;
+  }
+  const rest = words.slice(i).join(' ');
+  if(!rest) return [fitText(ctx, line1, maxWidth)];
+  return [fitText(ctx, line1, maxWidth), fitText(ctx, rest, maxWidth)];
+}
 let _recordLogoImg;
 function loadRecordLogo(){
   if(_recordLogoImg !== undefined) return Promise.resolve(_recordLogoImg);
@@ -17814,10 +17833,21 @@ async function drawRecordListImage(opts){
     const textY = ry + rowH/2;
     ctx.fillStyle = '#2A1414';
     ctx.font = '700 ' + Math.round(21*scale) + 'px Rockwell,"Roboto Slab",Georgia,serif';
-    ctx.fillText(fitText(ctx, row.species, 320), padX, textY - 3*scale);
+    const nameLines = wrapTwoLines(ctx, row.species, 320);
+    let metaY = textY + 15*scale;
+    if(nameLines.length > 1){
+      ctx.font = '700 ' + Math.round(18*scale) + 'px Rockwell,"Roboto Slab",Georgia,serif';
+      const lineGap = Math.round(19*scale);
+      const line1Y = textY - 3*scale - lineGap/2;
+      ctx.fillText(nameLines[0], padX, line1Y);
+      ctx.fillText(nameLines[1], padX, line1Y + lineGap);
+      metaY = line1Y + lineGap + Math.round(15*scale);
+    } else {
+      ctx.fillText(nameLines[0], padX, textY - 3*scale);
+    }
     ctx.fillStyle = '#9C6B6B';
     ctx.font = '400 ' + Math.round(12.5*scale) + 'px -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
-    ctx.fillText(fitText(ctx, row.metaLine, 320), padX, textY + 15*scale);
+    ctx.fillText(fitText(ctx, row.metaLine, 320), padX, metaY);
     ctx.fillStyle = '#B3121F';
     ctx.font = '700 ' + Math.round(26*scale) + 'px "SFMono-Regular",Consolas,"Liberation Mono",Menlo,monospace';
     ctx.textAlign = 'right';
