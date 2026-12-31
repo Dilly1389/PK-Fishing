@@ -3305,7 +3305,7 @@
   <div class="modal-card wide" style="position:relative;">
     <button type="button" id="edit-catch-x" aria-label="Close" style="position:absolute;top:8px;right:8px;background:rgba(0,0,0,0.55);color:#fff;border:none;border-radius:50%;width:30px;height:30px;font-size:16px;line-height:1;cursor:pointer;z-index:5;">×</button>
     <h3 style="margin-bottom:14px;" id="edit-catch-title">Edit catch</h3>
-    <p id="edit-catch-locked-note" class="ins-sub" style="display:none;margin:-6px 0 12px;">Only the photos can be changed on a past catch.</p>
+    <p id="edit-catch-locked-note" class="ins-sub" style="display:none;margin:-6px 0 12px;">Only the weight and photos can be changed on a past catch.</p>
     <div id="edit-catch-summary" style="display:none;margin-bottom:12px;font-weight:600;"></div>
     <div class="catch-toggle" id="edit-catch-toggle">
       <button type="button" class="sel-yes" data-yn="yes">Caught a fish</button>
@@ -3320,12 +3320,12 @@
         </select>
       </div>
       <div class="row2" id="edit-catch-type-row">
-        <div class="field">
+        <div class="field" id="edit-catch-type-field">
           <label>Type of fish</label>
           <select id="edit-catch-type"></select>
           <input type="text" maxlength="100" id="edit-catch-type-other" placeholder="Type of fish" style="display:none;margin-top:8px;" autocomplete="pk-field-18" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
         </div>
-        <div class="field">
+        <div class="field" id="edit-catch-weight-field">
           <label>Weight <span class="weight-unit-label">(kg)</span></label>
           <input type="number" step="0.01" min="0" max="500" id="edit-catch-weight" placeholder="e.g. 2.4" autocomplete="pk-x10" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
         </div>
@@ -5327,13 +5327,13 @@ function openEditCatch(catchId, catchObj){
   document.getElementById('edit-catch-weight').value = c.weight || '';
   document.getElementById('edit-catch-status').textContent = '';
 
-  const lockedParts = ['edit-catch-toggle', 'edit-catch-hook-field', 'edit-catch-type-row'];
+  const lockedParts = ['edit-catch-toggle', 'edit-catch-hook-field', 'edit-catch-type-field'];
   lockedParts.forEach(id=>{ document.getElementById(id).style.display = editPhotosOnly ? 'none' : ''; });
   document.getElementById('edit-catch-locked-note').style.display = editPhotosOnly ? 'block' : 'none';
   const summaryEl = document.getElementById('edit-catch-summary');
   summaryEl.style.display = editPhotosOnly ? 'block' : 'none';
-  summaryEl.textContent = editPhotosOnly ? (c.type || 'Fish') + ' — ' + formatWeight(c.weight) + (c.hook ? ' (' + c.hook + ')' : '') : '';
-  document.getElementById('edit-catch-title').textContent = editPhotosOnly ? 'Edit photos' : 'Edit catch';
+  summaryEl.textContent = editPhotosOnly ? (c.type || 'Fish') + (c.hook ? ' (' + c.hook + ')' : '') : '';
+  document.getElementById('edit-catch-title').textContent = 'Edit catch';
   renderEditPhotoPreview();
   document.getElementById('edit-catch-modal').showModal();
 }
@@ -5432,8 +5432,11 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
     c.caught = editCaught;
     c.hook = editCaught ? document.getElementById('edit-catch-hook').value : '';
     c.type = editCaught ? typeValue : '';
-    c.weight = editCaught ? (parseFloat(document.getElementById('edit-catch-weight').value) || 0) : 0;
   }
+  // Weight stays editable even on a past catch (unlike type/hook/caught) -
+  // the scale photo already was, and a weight typo is exactly the kind of
+  // thing someone only spots once they're back reviewing the trip.
+  c.weight = editCaught ? (parseFloat(document.getElementById('edit-catch-weight').value) || 0) : 0;
   c.coverPhoto = editCaught ? editCoverPhoto : null;
   { const o = orderPhotosFishFirst(editPhotos, editPhotoLabels, c.coverPhoto); c.photos = editCaught ? o.photos : []; c.photoLabels = editCaught ? o.photoLabels : []; }
   // Edit catch never adds a new photo, only removes one - every surviving
@@ -5445,9 +5448,9 @@ document.getElementById('edit-catch-save').addEventListener('click', async ()=>{
   const st = document.getElementById('edit-catch-status');
   st.textContent = 'Saving...';
   try{
-    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), photo_hashes: JSON.stringify(c.photoHashes), cover_photo: c.coverPhoto};
+    const patch = {photos: JSON.stringify(c.photos), photo_labels: JSON.stringify(c.photoLabels), photo_hashes: JSON.stringify(c.photoHashes), cover_photo: c.coverPhoto, weight: c.weight};
     if(!editPhotosOnly){
-      patch.caught = c.caught; patch.hook = c.hook; patch.fish_type = c.type; patch.weight = c.weight;
+      patch.caught = c.caught; patch.hook = c.hook; patch.fish_type = c.type;
     }
     await sbPatch('catches', 'id=eq.'+c.id, patch);
     editingCatchId = null;
