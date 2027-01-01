@@ -4640,7 +4640,7 @@ function multiPickerFieldHtml(rod, key, label){
 }
 
 function multiPickerSourceList(key){
-  if(key === 'bom') return knownDipNames.concat(knownBaitNames.filter(b=>b.type === 'Groundbait'));
+  if(key === 'bom') return knownDipNames.concat(knownPowderNames).concat(knownBaitNames.filter(b=>b.type === 'Groundbait'));
   // Dips first: the list is capped, so dips behind a long bait list never showed
   if(FEED_CONTENT_KEYS.includes(key)) return knownDipNames.map(d=>({...d, type:'Dips'})).concat(knownBaitNames);
   return knownBaitNames;
@@ -8827,19 +8827,22 @@ async function loadGearOptions(){
   }catch(e){ console.error('loadGearOptions failed', e); showDbError('Could not load rod/reel gear: ' + (e.message || 'unknown error')); }
 }
 
-// Dips (for Bom) and Bait (for Hooks), sourced from the signed-in user's visible tackle box
+// Dips and Powder (both for Bom) and Bait (for Hooks), sourced from the
+// signed-in user's visible tackle box
 let knownDipNames = [];
+let knownPowderNames = [];
 let knownBaitNames = [];
 async function loadTackleCategoryOptions(){
-  if(!isSignedIn()){ knownDipNames = []; knownBaitNames = []; return; }
+  if(!isSignedIn()){ knownDipNames = []; knownPowderNames = []; knownBaitNames = []; return; }
   try{
-    const rows = await sbGet('tackle_items?select=id,name,category,bait_type,brand,owner_user_id,inactive&category=in.(Dips,Bait)&order=name.asc');
+    const rows = await sbGet('tackle_items?select=id,name,category,bait_type,brand,owner_user_id,inactive&category=in.(Dips,Powder,Bait)&order=name.asc');
     // Same rule as rods/reels — yours, or shared items you've ticked "Use" on
     const inUse = await loadSharedWithMeTackleItemIds();
     const mine = rows.filter(r=>
       (r.owner_user_id === session.user.id && !tackleLocked(r)) || inUse.get(r.id) === true
     );
     knownDipNames = mine.filter(r=>r.category==='Dips').map(r=>({name:r.name, type:null, brand:r.brand}));
+    knownPowderNames = mine.filter(r=>r.category==='Powder').map(r=>({name:r.name, type:null, brand:r.brand}));
     knownBaitNames = mine.filter(r=>r.category==='Bait').map(r=>({name:r.name, type:r.bait_type, brand:r.brand}));
   }catch(e){ console.error('loadTackleCategoryOptions failed', e); showDbError('Could not load bait/dip options: ' + (e.message || 'unknown error')); }
 }
