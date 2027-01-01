@@ -1868,11 +1868,11 @@
     <div class="panel" id="panel-feed">
       <section class="card" id="my-friends-card" style="display:none;">
         <h2>Your friends</h2>
-        <div id="my-friends-list"><div class="empty">You're not following anyone yet.</div></div>
+        <div id="my-friends-list"><div class="empty">You're not following or friends with anyone yet.</div></div>
       </section>
       <section class="card">
         <h2>Recent catches</h2>
-        <p class="pc-line muted" style="margin-bottom:10px;">The latest catches from you and everyone you follow, newest first.</p>
+        <p class="pc-line muted" style="margin-bottom:10px;">The latest catches from you, everyone you follow, and confirmed friends, newest first.</p>
         <div class="field">
           <label>Search by name (optional)</label>
           <input type="text" maxlength="100" id="feed-search-input" placeholder="Search by nickname, name, or email..." autocomplete="pk-field-8" name="friend-search" role="presentation" data-form-type="other" autocorrect="off" autocapitalize="off" spellcheck="false">
@@ -22118,9 +22118,9 @@ function renderMyFriendsList(){
   if(!card || !listEl) return;
   if(!isSignedIn()){ card.style.display = 'none'; return; }
   card.style.display = 'block';
-  const friends = people.filter(p => followedIds.has(p.id) && !p.archived);
+  const friends = people.filter(p => (followedIds.has(p.id) || myFriendFishermanIds.has(p.id)) && !p.archived);
   if(friends.length === 0){
-    listEl.innerHTML = '<div class="empty">You are not following anyone yet — follow anglers from their profile.</div>';
+    listEl.innerHTML = '<div class="empty">You are not following or friends with anyone yet — follow anglers from their profile, or add them as a friend.</div>';
     return;
   }
   listEl.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;">` +
@@ -22705,15 +22705,19 @@ async function renderHome(){
     });
   }catch(e){ console.error('home competitions failed', e); compWrap.innerHTML = ''; }
 
-  // Latest catches from you and anyone you follow
+  // Latest catches from you, anyone you follow, and anyone you're confirmed
+  // friends with (follows and friend requests are separate relationships -
+  // see getMutualFriends/are_mutual_friends - but either one should surface
+  // someone's catches here, not just a one-way follow).
   try{
     await loadFollowedIds();
     const myId = getMyFishermanId();
-    const ids = [...followedIds];
+    const friendIds = [...followedIds, ...myFriendFishermanIds];
+    const ids = [...friendIds];
     if(myId) ids.push(myId);
     const [items, badgeItems] = await Promise.all([
       loadFeedItems(ids),
-      loadFeedBadgeItems([...followedIds])
+      loadFeedBadgeItems(friendIds)
     ]);
     const allRecent = items.concat(badgeItems).sort((a,b)=> b.time - a.time);
     const recent = allRecent.slice(0, 5);
@@ -23292,12 +23296,14 @@ async function renderFeed(refetch){
       return;
     }
   }else{
-    // No search - this is the actual Feed, "you and everyone you follow"
-    // (see the panel's own subtitle), not every catch anyone's ever logged.
-    // Without this, loadFeedItems(null) falls through to its unfiltered
-    // branch and shows the 50 most recent catches from the whole app.
+    // No search - this is the actual Feed: you, anyone you follow, and
+    // anyone you're confirmed friends with (follows and friend requests are
+    // separate relationships - see getMutualFriends - but either one should
+    // surface someone's catches here). Without this, loadFeedItems(null)
+    // falls through to its unfiltered branch and shows the 50 most recent
+    // catches from the whole app.
     const myId = getMyFishermanId();
-    matchingIds = [...followedIds];
+    matchingIds = [...followedIds, ...myFriendFishermanIds];
     if(myId) matchingIds.push(myId);
   }
 
