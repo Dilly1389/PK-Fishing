@@ -12077,25 +12077,112 @@ function combineSunMoon(w, sunMoon){
   };
 }
 
-function sunMoonMapLabelText(sunMoon){
-  if(!sunMoon || (!sunMoon.sunrise && !sunMoon.sunset)) return null;
-  return `☀️ ${fmtClock(sunMoon.sunrise) || '—'}  🌇 ${fmtClock(sunMoon.sunset) || '—'}`;
+// Low-precision geocentric azimuth for the sun or moon at a given instant -
+// good to roughly a degree, which is all a "which way to look" arrow needs.
+// Sun uses the standard NOAA/Meeus solar position formula; moon uses the
+// common 2-term low-precision approximation (mean longitude plus the one
+// evection term, and the F-based ecliptic latitude term) - both public-
+// domain astronomical formulas. Neither corrects for the moon's ~1 degree
+// of parallax, which doesn't matter at this resolution.
+function celestialAzimuth(date, lat, lng, isMoon){
+  if(!date || lat == null || lng == null) return null;
+  const rad = Math.PI/180, deg = 180/Math.PI;
+  const JD = date.getTime()/86400000 + 2440587.5;
+  const T = (JD - 2451545.0) / 36525;
+  const D = JD - 2451545.0;
+  const omega = 125.04 - 1934.136*T;
+  const eps0 = 23 + (26 + (21.448 - T*(46.815+T*(0.00059-T*0.001813)))/60)/60;
+  const eps = (eps0 + 0.00256*Math.cos(omega*rad)) * rad;
+
+  let ra, decl;
+  if(!isMoon){
+    const L0 = (280.46646 + T*(36000.76983 + T*0.0003032)) % 360;
+    const M = (357.52911 + T*(35999.05029 - 0.0001537*T)) * rad;
+    const C = Math.sin(M)*(1.914602-T*(0.004817+0.000014*T)) + Math.sin(2*M)*(0.019993-0.000101*T) + Math.sin(3*M)*0.000289;
+    const trueLong = L0 + C;
+    const appLong = (trueLong - 0.00569 - 0.00478*Math.sin(omega*rad)) * rad;
+    decl = Math.asin(Math.sin(eps)*Math.sin(appLong));
+    ra = Math.atan2(Math.cos(eps)*Math.sin(appLong), Math.cos(appLong));
+  }else{
+    const Lm = (218.316 + 13.176396*D) % 360;
+    const Mm = ((134.963 + 13.064993*D) % 360) * rad;
+    const F = ((93.272 + 13.229350*D) % 360) * rad;
+    const lon = (Lm + 6.289*Math.sin(Mm)) * rad;
+    const latE = (5.128*Math.sin(F)) * rad;
+    decl = Math.asin(Math.sin(latE)*Math.cos(eps) + Math.cos(latE)*Math.sin(eps)*Math.sin(lon));
+    ra = Math.atan2(Math.sin(lon)*Math.cos(eps) - Math.tan(latE)*Math.sin(eps), Math.cos(lon));
+  }
+  ra = ((ra*deg)+360)%360;
+
+  const GMST = (280.46061837 + 360.98564736629*D + T*T*0.000387933 - T*T*T/38710000) % 360;
+  let H = GMST + lng - ra;
+  H = ((H+540)%360)-180;
+  const latr = lat*rad, Hr = H*rad;
+  const sinAlt = Math.sin(latr)*Math.sin(decl) + Math.cos(latr)*Math.cos(decl)*Math.cos(Hr);
+  const alt = Math.asin(Math.max(-1, Math.min(1, sinAlt)));
+  let cosAz = (Math.sin(decl) - Math.sin(alt)*Math.sin(latr)) / (Math.cos(alt)*Math.cos(latr));
+  cosAz = Math.max(-1, Math.min(1, cosAz));
+  let az = Math.acos(cosAz) * deg;
+  if(Math.sin(Hr) > 0) az = 360 - az;
+  return az;
 }
-// Small read-only label, reused on every single-location map (wind map,
-// trip plan, pin drop, bank direction) - 'bottomleft' is free on all of
-// them (layer/zoom controls sit top-*, attribution bottom-right or is
-// disabled outright on the small maps).
-function addSunMoonMapControl(map, sunMoon){
-  const text = sunMoonMapLabelText(sunMoon);
+// The 4 compass bearings worth drawing for a given spot - whichever of
+// sunrise/sunset/moonrise/moonset actually have a time to compute from.
+function sunMoonDirections(sunMoon, lat, lng){
+  if(!sunMoon || lat == null || lng == null) return null;
+  const dirs = {
+    sunrise: celestialAzimuth(sunMoon.sunrise, lat, lng, false),
+    sunset: celestialAzimuth(sunMoon.sunset, lat, lng, false),
+    moonrise: celestialAzimuth(sunMoon.moonrise, lat, lng, true),
+    moonset: celestialAzimuth(sunMoon.moonset, lat, lng, true)
+  };
+  return Object.values(dirs).some(v=> v != null) ? dirs : null;
+}
+const CELESTIAL_ARROW_COLORS = {sunrise: '#E8A33D', sunset: '#B3121F', moonrise: '#6FA8DC', moonset: '#4A4A6A'};
+// A compound marker, same idea as windMapIcon - one or more rotated arrows
+// fanned out side by side, one per direction that's actually available.
+function celestialArrowIcon(dirs){
+  const items = ['sunrise','sunset','moonrise','moonset'].filter(k=> dirs[k] != null);
+  if(!items.length) return null;
+  return L.divIcon({
+    // Anchored well below the point (rather than centered like the other
+    // arrow icons) - every map that gets this also already has a marker
+    // centered on the same spot (bank/wind/current, or just the venue pin),
+    // so stacking centered here would overlap it instead of sitting clear.
+    className: '', iconSize: [items.length*26, 26], iconAnchor: [Math.round(items.length*26/2), -20],
+    html: `<div style="display:flex;gap:2px;align-items:center;">${items.map(k=> windMapArrowHtml(dirs[k], CELESTIAL_ARROW_COLORS[k])).join('')}</div>`
+  });
+}
+function sunMoonMapLabelText(sunMoon, lat, lng){
+  if(!sunMoon || (!sunMoon.sunrise && !sunMoon.sunset)) return null;
+  const dirs = sunMoonDirections(sunMoon, lat, lng);
+  const dirTxt = k=> (dirs && dirs[k] != null) ? ' ' + windDirLabel(dirs[k]) : '';
+  let html = `☀️ ${fmtClock(sunMoon.sunrise) || '—'}${dirTxt('sunrise')} · 🌇 ${fmtClock(sunMoon.sunset) || '—'}${dirTxt('sunset')}`;
+  if(sunMoon.moonrise || sunMoon.moonset){
+    html += `<br>🌙 ${fmtClock(sunMoon.moonrise) || '—'}${dirTxt('moonrise')} · ${fmtClock(sunMoon.moonset) || '—'}${dirTxt('moonset')}`;
+  }
+  return html;
+}
+// Small read-only label plus a compound direction-arrow marker, reused on
+// every single-location map (wind map, trip plan, pin drop, bank
+// direction) - 'bottomleft' is free on all of them (layer/zoom controls
+// sit top-*, attribution bottom-right or is disabled outright on the small
+// maps). lat/lng are only needed for the arrows - the label still shows
+// times without them.
+function addSunMoonMapControl(map, sunMoon, lat, lng){
+  const text = sunMoonMapLabelText(sunMoon, lat, lng);
   if(!text) return null;
   const ctrl = L.control({position: 'bottomleft'});
   ctrl.onAdd = function(){
     const div = L.DomUtil.create('div');
-    div.style.cssText = 'background:#fff;padding:3px 8px;margin:0 0 8px 8px;font-size:11px;font-weight:600;border-radius:6px;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.35);color:#2A1414;';
-    div.textContent = text;
+    div.style.cssText = 'background:#fff;padding:4px 8px;margin:0 0 8px 8px;font-size:11px;font-weight:600;line-height:1.6;border-radius:6px;white-space:normal;max-width:240px;box-shadow:0 1px 4px rgba(0,0,0,.35);color:#2A1414;';
+    div.innerHTML = text;
     return div;
   };
   ctrl.addTo(map);
+  const dirs = sunMoonDirections(sunMoon, lat, lng);
+  const icon = dirs && celestialArrowIcon(dirs);
+  if(icon) L.marker([lat, lng], {icon, interactive: false, zIndexOffset: 500}).addTo(map);
   return ctrl;
 }
 
@@ -12203,7 +12290,7 @@ async function renderWindMap(containerId, coords, bankDirection, windDir, curren
   windMapInstances[containerId] = map;
   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19}).addTo(map);
   L.marker([coords.lat, coords.lng], {icon: windMapIcon(bankDirection, windDir, currentDirection), interactive:false}).addTo(map);
-  addSunMoonMapControl(map, sunMoon);
+  addSunMoonMapControl(map, sunMoon, coords.lat, coords.lng);
   // If a heading overlay was already running on this container, the map
   // instance above is a fresh one (the old one was just torn down) - carry
   // the overlay across onto the new instance rather than silently losing it
@@ -14808,7 +14895,7 @@ async function renderPlanDetailMap(venue){
   L.marker([venue.latitude, venue.longitude]).addTo(planDetailMapInstance).bindPopup(escapeHtml(venue.name));
   setTimeout(()=>{ if(planDetailMapInstance) planDetailMapInstance.invalidateSize(); }, 100);
   fetchSunMoon(venue.latitude, venue.longitude).then(sunMoon=>{
-    if(planDetailMapInstance) addSunMoonMapControl(planDetailMapInstance, sunMoon);
+    if(planDetailMapInstance) addSunMoonMapControl(planDetailMapInstance, sunMoon, venue.latitude, venue.longitude);
   });
 }
 
@@ -17708,6 +17795,10 @@ async function renderVenueMap(venues, allCatches){
 
   // Popups are created on open, so the buttons only exist from then on
   const venueSunMoonCache = {};
+  let venueSunMoonArrowMarker = null;
+  venueMapInstance.on('popupclose', ()=>{
+    if(venueSunMoonArrowMarker){ try{ venueMapInstance.removeLayer(venueSunMoonArrowMarker); }catch(e){} venueSunMoonArrowMarker = null; }
+  });
   venueMapInstance.on('popupopen', (e)=>{
     const node = e.popup.getElement();
     if(!node) return;
@@ -17718,7 +17809,14 @@ async function renderVenueMap(venues, allCatches){
       const vid = sunMoonEl.dataset.venueId;
       const v = mappable.find(x=>x.id === vid);
       if(v){
-        const fill = sunMoon=>{ if(sunMoonEl.isConnected) sunMoonEl.textContent = sunMoonMapLabelText(sunMoon) || ''; };
+        const fill = sunMoon=>{
+          if(!sunMoonEl.isConnected) return;
+          sunMoonEl.innerHTML = sunMoonMapLabelText(sunMoon, v.latitude, v.longitude) || '';
+          if(venueSunMoonArrowMarker){ try{ venueMapInstance.removeLayer(venueSunMoonArrowMarker); }catch(e){} venueSunMoonArrowMarker = null; }
+          const dirs = sunMoonDirections(sunMoon, v.latitude, v.longitude);
+          const icon = dirs && celestialArrowIcon(dirs);
+          if(icon) venueSunMoonArrowMarker = L.marker([v.latitude, v.longitude], {icon, interactive: false, zIndexOffset: 500}).addTo(venueMapInstance);
+        };
         if(venueSunMoonCache[vid] !== undefined) fill(venueSunMoonCache[vid]);
         else fetchSunMoon(v.latitude, v.longitude).then(sunMoon=>{ venueSunMoonCache[vid] = sunMoon; fill(sunMoon); });
       }
@@ -18870,7 +18968,7 @@ async function openPinDrop(startCoords, onConfirm, radiusM){
   // Just for the starting spot - doesn't re-fetch as the pin gets dragged
   // around, since that's still mid-choice, not somewhere settled on yet.
   fetchSunMoon(startAt[0], startAt[1]).then(sunMoon=>{
-    if(pinDropMap) addSunMoonMapControl(pinDropMap, sunMoon);
+    if(pinDropMap) addSunMoonMapControl(pinDropMap, sunMoon, startAt[0], startAt[1]);
   });
 
   // Show where it currently sits, if it already has a location
@@ -18987,7 +19085,7 @@ async function openBankDirectionPicker(coords, startDeg, onConfirm, labels){
   bankDirectionMap.on('click', (e)=> setBankDirectionPending(Math.round(bearingBetween(coords.lat, coords.lng, e.latlng.lat, e.latlng.lng))));
   setTimeout(()=>{ if(bankDirectionMap) bankDirectionMap.invalidateSize(); }, 150);
   fetchSunMoon(coords.lat, coords.lng).then(sunMoon=>{
-    if(bankDirectionMap) addSunMoonMapControl(bankDirectionMap, sunMoon);
+    if(bankDirectionMap) addSunMoonMapControl(bankDirectionMap, sunMoon, coords.lat, coords.lng);
   });
 }
 
